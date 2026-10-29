@@ -269,5 +269,9 @@ func (r *RoutingTable) partitionKeyCount(partID uint64, owner discovery.Member, 
 		unreachable.add(addr)
 		return 0, false
 	}
+	if count == unknownPartitionLength {
+		// The member answered. Other partitions on it can still be probed.
+		return 0, false
+	}
 	return count, true
 }

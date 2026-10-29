@@ -24,6 +24,10 @@ import (
 	"github.com/vmihailenco/msgpack/v5"
 )
 
+// Older coordinators prune only on zero and can treat a probe error as
+// a failure of the entire member. A negative count retains just this owner.
+const unknownPartitionLength = -1
+
 func (r *RoutingTable) lengthOfPartCommandHandler(conn redcon.Conn, cmd redcon.Command) {
 	// The command handlers of the routing table service should wait for the cluster join event.
 	<-r.joined
@@ -41,7 +45,11 @@ func (r *RoutingTable) lengthOfPartCommandHandler(conn redcon.Conn, cmd redcon.C
 		part = r.primary.PartitionByID(lengthOfPartCmd.PartID)
 	}
 
-	conn.WriteInt(part.Length())
+	length, ok := part.TryLength()
+	if !ok {
+		length = unknownPartitionLength
+	}
+	conn.WriteInt(length)
 }
 
 func (r *RoutingTable) verifyRoutingTable(id uint64, table map[uint64]*route) error {
