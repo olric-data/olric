@@ -22,6 +22,7 @@ import (
 	"github.com/olric-data/olric/internal/cluster/partitions"
 	"github.com/olric-data/olric/internal/testcluster"
 	"github.com/olric-data/olric/internal/testutil"
+	"github.com/stretchr/testify/require"
 )
 
 func TestDMap_Fragment(t *testing.T) {
@@ -67,6 +68,25 @@ func TestDMap_Fragment(t *testing.T) {
 			t.Fatalf("Expected nil. Got: %v", err)
 		}
 	})
+}
+
+func TestDMap_Fragment_TryStats(t *testing.T) {
+	cluster := testcluster.New(NewService)
+	defer cluster.Shutdown()
+	s := cluster.AddMember(nil).(*Service)
+	dm, err := s.NewDMap("mydmap")
+	require.NoError(t, err)
+	f, err := dm.loadOrCreateFragment(s.primary.PartitionByID(0))
+	require.NoError(t, err)
+
+	f.Lock()
+	_, available := f.TryStats()
+	f.Unlock()
+	require.False(t, available)
+
+	stats, available := f.TryStats()
+	require.True(t, available)
+	require.Equal(t, f.Stats(), stats)
 }
 
 func TestDMap_Fragment_Concurrent_Access(t *testing.T) {

@@ -1113,6 +1113,10 @@ timeout and 0 for default. The default is config.DefaultReadTimeout
 
 Timeout for socket writes. If reached, commands will fail with a timeout instead of blocking. The default is config.DefaultWriteTimeout
 
+#### Routing during eviction and migration
+
+Routing updates can proceed while a writer holds a fragment lock. A busy partition stays in the ownership report until a later update can verify that it is empty. Other partitions on the same member are still checked. Reads and writes on the busy fragment may still have to wait.
+
 ## Architecture
 
 ### Overview

@@ -39,7 +39,7 @@ func TestRoutingTable_LeftOverData(t *testing.T) {
 	for partID := uint64(0); partID < c1.PartitionCount; partID++ {
 		part := rt1.primary.PartitionByID(partID)
 		ts := mockfragment.New()
-		ts.Fill()
+		ts.Put("key", "value")
 		part.Map().Store("test-data", ts)
 	}
 
@@ -58,7 +58,7 @@ func TestRoutingTable_LeftOverData(t *testing.T) {
 	for partID := uint64(0); partID < c2.PartitionCount; partID++ {
 		part := rt2.primary.PartitionByID(partID)
 		ts := mockfragment.New()
-		ts.Fill()
+		ts.Put("key", "value")
 		part.Map().Store("test-data", ts)
 	}
 
