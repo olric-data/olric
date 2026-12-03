@@ -18,6 +18,7 @@ import (
 	"context"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/olric-data/olric/internal/testutil"
 	"github.com/stretchr/testify/require"
@@ -38,7 +39,7 @@ func TestClusterClient_ScanMatch(t *testing.T) {
 	require.NoError(t, err)
 
 	evenKeys := make(map[string]bool)
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		var key string
 		if i%2 == 0 {
 			key = fmt.Sprintf("even:%s", testutil.ToKey(i))
@@ -61,7 +62,9 @@ func TestClusterClient_ScanMatch(t *testing.T) {
 	require.Equal(t, 50, count)
 }
 
-func TestClusterClient_Scan(t *testing.T) {
+// newScanTestDMap starts a two-member cluster and returns a DMap that holds
+// 100 keys, together with the set of inserted keys.
+func newScanTestDMap(t *testing.T) (DMap, map[string]bool) {
 	cl := newTestOlricCluster(t)
 	db := cl.addMember(t)
 	cl.addMember(t)
@@ -69,21 +72,26 @@ func TestClusterClient_Scan(t *testing.T) {
 	ctx := context.Background()
 	c, err := NewClusterClient([]string{db.name})
 	require.NoError(t, err)
-	defer func() {
+	t.Cleanup(func() {
 		require.NoError(t, c.Close(ctx))
-	}()
+	})
 
 	dm, err := c.NewDMap("mydmap")
 	require.NoError(t, err)
 
 	allKeys := make(map[string]bool)
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		err = dm.Put(ctx, testutil.ToKey(i), i)
 		require.NoError(t, err)
 		allKeys[testutil.ToKey(i)] = false
 	}
+	return dm, allKeys
+}
 
-	i, err := dm.Scan(ctx)
+func TestClusterClient_Scan(t *testing.T) {
+	dm, allKeys := newScanTestDMap(t)
+
+	i, err := dm.Scan(context.Background())
 	require.NoError(t, err)
 
 	var count int
@@ -92,6 +100,27 @@ func TestClusterClient_Scan(t *testing.T) {
 	for i.Next() {
 		count++
 		require.Contains(t, allKeys, i.Key())
+	}
+	require.Equal(t, 100, count)
+}
+
+func TestClusterIterator_ScanWhileRefreshingRoutingTable(t *testing.T) {
+	// See #292, this test fails when you run it with the race flag
+	dm, allKeys := newScanTestDMap(t)
+
+	i, err := dm.Scan(context.Background(), Count(5))
+	require.NoError(t, err)
+	defer i.Close()
+
+	var count int
+	for i.Next() {
+		count++
+		require.Contains(t, allKeys, i.Key())
+		if count%25 == 0 {
+			// The iterator refreshes the routing table every second.
+			// Pause so that the refreshes overlap the scan.
+			time.Sleep(1100 * time.Millisecond)
+		}
 	}
 	require.Equal(t, 100, count)
 }
