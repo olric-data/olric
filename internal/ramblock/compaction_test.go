@@ -402,3 +402,48 @@ func TestRamBlock_Compaction_GarbageHeavyWritableTable(t *testing.T) {
 	}
 	require.GreaterOrEqual(t, recycled, 1)
 }
+
+// TestRamBlock_Compaction_RecyclesTableWithGhostBytes covers the Length == 0
+// fallback in evictTable. Inconsistent byte accounting can no longer be
+// produced through the public API now that PutRaw deletes the previous copy,
+// so the test injects a deliberately malformed raw entry: its encoded length
+// is larger than the length computed from its own header. Without the
+// fallback, evictTable sees no live entries but never observes Inuse == 0, so
+// Compaction keeps retrying the same table forever.
+func TestRamBlock_Compaction_RecyclesTableWithGhostBytes(t *testing.T) {
+	const tableSize = 64
+
+	c := DefaultConfig()
+	c.Add("tableSize", uint64(tableSize))
+	s := testRamBlock(t, c)
+	rb := s.(*RamBlock)
+
+	key := bkey(1)
+	hkey := xxhash.Sum64([]byte(key))
+
+	e := entry.New()
+	e.SetKey(key)
+	raw := e.Encode()
+	// Delete trusts the value length stored in the header, so trailing bytes
+	// are never accounted and stay behind as ghost bytes.
+	raw = append(raw, make([]byte, 8)...)
+	require.Less(t, len(raw), tableSize)
+
+	require.NoError(t, s.PutRaw(hkey, raw))
+	require.NoError(t, s.Delete(hkey))
+
+	stats := s.Stats()
+	require.Equal(t, 0, stats.Length)
+	require.Greater(t, stats.Inuse, 0, "the injected entry must leave ghost bytes behind")
+
+	compactUntilDone(t, s)
+
+	var recycled bool
+	for _, tb := range rb.tables {
+		if tb.State() == table.RecycledState {
+			require.Equal(t, uint64(0), tb.Stats().Inuse)
+			recycled = true
+		}
+	}
+	require.True(t, recycled, "the table holding only ghost bytes must be recycled")
+}

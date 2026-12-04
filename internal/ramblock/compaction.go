@@ -82,7 +82,11 @@ func (rb *RamBlock) evictTable(t *table.Table) error {
 	})
 
 	stats := t.Stats()
-	if stats.Inuse == 0 {
+	// Length == 0 means every reachable entry has been evacuated, so the table can
+	// be recycled. Inuse > 0 in that state means the byte accounting is inconsistent
+	// (ghost bytes); reset anyway instead of letting evictTable spin forever on a
+	// table with no reachable entries.
+	if stats.Inuse == 0 || stats.Length == 0 {
 		delete(rb.tablesByCoefficient, t.Coefficient())
 		t.Reset()
 	}

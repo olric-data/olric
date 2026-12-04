@@ -844,6 +844,81 @@ func TestRamBlock_PutRaw_TableSizeBoundary(t *testing.T) {
 	}
 }
 
+// TestRamBlock_PutRaw_OverwriteSameSizeKeepsTableStable verifies the fast path
+// end to end: repeatedly overwriting a key with an entry of the same size must
+// reuse its slot instead of appending a new copy and forcing new tables.
+func TestRamBlock_PutRaw_OverwriteSameSizeKeepsTableStable(t *testing.T) {
+	const tableSize = 1024
+
+	c := DefaultConfig()
+	c.Add("tableSize", uint64(tableSize))
+	s := testRamBlock(t, c)
+
+	e := entry.New()
+	e.SetKey(bkey(1))
+	e.SetValue(bval(1))
+	raw := e.Encode()
+	hkey := xxhash.Sum64([]byte(e.Key()))
+
+	require.NoError(t, s.PutRaw(hkey, raw))
+	want := s.Stats()
+
+	for i := 0; i < 100; i++ {
+		require.NoError(t, s.PutRaw(hkey, raw))
+	}
+
+	got := s.Stats()
+	require.Equal(t, want.Inuse, got.Inuse)
+	require.Equal(t, 0, got.Garbage)
+	require.Equal(t, 1, got.Length)
+	require.Equal(t, 1, got.NumTables)
+
+	stored, err := s.GetRaw(hkey)
+	require.NoError(t, err)
+	require.Equal(t, raw, stored)
+}
+
+// TestRamBlock_PutRaw_OverwriteDifferentSizeAccountsGarbage verifies the slow
+// path end to end: the old copy must be removed from the index and charged to
+// Garbage, while Inuse only counts the new entry.
+func TestRamBlock_PutRaw_OverwriteDifferentSizeAccountsGarbage(t *testing.T) {
+	c := DefaultConfig()
+	c.Add("tableSize", uint64(4096))
+	s := testRamBlock(t, c)
+
+	key := bkey(1)
+	hkey := xxhash.Sum64([]byte(key))
+
+	e1 := entry.New()
+	e1.SetKey(key)
+	e1.SetValue([]byte("v1"))
+	raw1 := e1.Encode()
+
+	e2 := entry.New()
+	e2.SetKey(key)
+	e2.SetValue(bytes.Repeat([]byte("v"), 100))
+	raw2 := e2.Encode()
+
+	require.NoError(t, s.PutRaw(hkey, raw1))
+	require.NoError(t, s.PutRaw(hkey, raw2))
+
+	stats := s.Stats()
+	require.Equal(t, len(raw2), stats.Inuse)
+	require.Equal(t, len(raw1), stats.Garbage)
+	require.Equal(t, 1, stats.Length)
+	require.Equal(t, 1, stats.NumTables)
+
+	stored, err := s.GetRaw(hkey)
+	require.NoError(t, err)
+	require.Equal(t, raw2, stored)
+
+	require.NoError(t, s.Delete(hkey))
+	stats = s.Stats()
+	require.Equal(t, 0, stats.Inuse)
+	require.Equal(t, len(raw1)+len(raw2), stats.Garbage)
+	require.Equal(t, 0, stats.Length)
+}
+
 func TestRamBlock_GetRaw_KeyNotFound(t *testing.T) {
 	s := testRamBlock(t, nil)
 
