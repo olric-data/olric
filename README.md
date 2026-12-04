@@ -23,7 +23,7 @@ See [Docker](#docker) and [Samples](#samples) sections to get started!
 
 Join our [Discord server!](https://discord.gg/ahK7Vjr8We)
 
-The current production version is [v0.8.0](https://github.com/olric-data/olric/tree/release/v0.7)
+The current production version is [v0.8.0](https://github.com/olric-data/olric/tree/release/v0.8)
 
 ### About renaming the module
 

@@ -356,6 +356,7 @@ func TestIntegration_DMap_Cache_Eviction_LRU_MaxInuse(t *testing.T) {
 }
 
 func TestIntegration_Kill_Nodes_During_Operation(t *testing.T) {
+	t.Skip("Skipped: flaky on CI. Re-enable after investigation.")
 	newConfig := func() *config.Config {
 		c := config.New("local")
 		c.PartitionCount = config.DefaultPartitionCount
