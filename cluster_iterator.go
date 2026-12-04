@@ -63,6 +63,13 @@ func (i *ClusterIterator) loadRoute() {
 	i.route = &route
 }
 
+func (i *ClusterIterator) loadPartitionCount() uint64 {
+	i.routingTableMtx.Lock()
+	defer i.routingTableMtx.Unlock()
+
+	return i.partitionCount
+}
+
 func (i *ClusterIterator) updateCursor(owner string, cursor uint64) {
 	if _, ok := i.cursors[i.partID]; !ok {
 		i.cursors[i.partID] = make(map[string]*currentCursor)
@@ -112,6 +119,9 @@ func (i *ClusterIterator) updateIterator(keys []string, cursor uint64, owner str
 }
 
 func (i *ClusterIterator) getOwners() []string {
+	i.routingTableMtx.Lock()
+	defer i.routingTableMtx.Unlock()
+
 	var raw []string
 	if i.config.Replica {
 		raw = i.routingTable[i.partID].ReplicaOwners
@@ -227,7 +237,7 @@ func (i *ClusterIterator) next() bool {
 
 	if len(i.page) == 0 && len(i.route.PrimaryOwners) == 0 && len(i.route.ReplicaOwners) == 0 {
 		i.partID++
-		if i.partID >= i.partitionCount {
+		if i.partID >= i.loadPartitionCount() {
 			return false
 		}
 		i.reset()
