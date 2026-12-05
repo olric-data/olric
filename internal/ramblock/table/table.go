@@ -138,15 +138,39 @@ func (t *Table) State() State {
 	return t.state
 }
 
+// entrySizeAt returns the total encoded size of the entry that starts at the
+// given offset: KEY-LENGTH(1) | KEY(klen) | TTL(8) | TIMESTAMP(8) |
+// LASTACCESS(8) | VALUE-LENGTH(4) | VALUE(vlen).
+func (t *Table) entrySizeAt(offset uint64) uint64 {
+	klen := uint64(t.memory[offset])
+	vlenOffset := offset + 1 + klen + 8 + 8 + 8
+	vlen := uint64(binary.BigEndian.Uint32(t.memory[vlenOffset : vlenOffset+4]))
+	return 1 + klen + 8 + 8 + 8 + 4 + vlen
+}
+
 // PutRaw stores pre-encoded raw bytes into the table under the given hash key.
 // It copies the value directly into the memory buffer without any metadata encoding.
 // Returns ErrNotEnoughSpace if the buffer cannot accommodate the value.
 func (t *Table) PutRaw(hkey uint64, value []byte) error {
+	// Fast path: the key is already in this table and the new payload has exactly the same encoded size.
+	// Overwrite it in place
+	if offset, ok := t.hkeys[hkey]; ok && t.entrySizeAt(offset) == uint64(len(value)) {
+		copy(t.memory[offset:offset+uint64(len(value))], value)
+		return nil
+	}
+
 	// Check empty space on the allocated memory area.
 	inuse := uint64(len(value))
 	if inuse+t.offset >= t.allocated {
 		return ErrNotEnoughSpace
 	}
+
+	// Drop the previous copy so its bytes are accounted as garbage instead of being silently leaked into inuse.
+	if err := t.Delete(hkey); err != nil && !errors.Is(err, ErrHKeyNotFound) {
+		return err
+	}
+
+	// Write the payload before publishing the offset.
 	t.hkeys[hkey] = t.offset
 	t.offsetIndex.Add(t.offset)
 	copy(t.memory[t.offset:], value)
