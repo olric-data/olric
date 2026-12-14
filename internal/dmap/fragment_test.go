@@ -42,10 +42,18 @@ func TestDMap_Fragment(t *testing.T) {
 	})
 
 	t.Run("newFragment", func(t *testing.T) {
-		_, err := dm.newFragment()
+		f, err := dm.newFragment()
 		if err != nil {
 			t.Fatalf("Expected nil. Got: %v", err)
 		}
+
+		f.Lock()
+		_, ok := f.TryStats()
+		f.Unlock()
+		require.False(t, ok)
+		stats, ok := f.TryStats()
+		require.True(t, ok)
+		require.Equal(t, f.Stats(), stats)
 	})
 
 	t.Run("loadFragment -- errFragmentNotFound", func(t *testing.T) {
@@ -68,25 +76,6 @@ func TestDMap_Fragment(t *testing.T) {
 			t.Fatalf("Expected nil. Got: %v", err)
 		}
 	})
-}
-
-func TestDMap_Fragment_TryStats(t *testing.T) {
-	cluster := testcluster.New(NewService)
-	defer cluster.Shutdown()
-	s := cluster.AddMember(nil).(*Service)
-	dm, err := s.NewDMap("mydmap")
-	require.NoError(t, err)
-	f, err := dm.loadOrCreateFragment(s.primary.PartitionByID(0))
-	require.NoError(t, err)
-
-	f.Lock()
-	_, available := f.TryStats()
-	f.Unlock()
-	require.False(t, available)
-
-	stats, available := f.TryStats()
-	require.True(t, available)
-	require.Equal(t, f.Stats(), stats)
 }
 
 func TestDMap_Fragment_Concurrent_Access(t *testing.T) {
