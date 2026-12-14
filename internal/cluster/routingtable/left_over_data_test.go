@@ -15,10 +15,12 @@
 package routingtable
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
 
+	"github.com/olric-data/olric/internal/cluster/partitions"
 	"github.com/olric-data/olric/internal/testutil"
 	"github.com/olric-data/olric/internal/testutil/mockfragment"
 	"github.com/stretchr/testify/require"
@@ -39,7 +41,7 @@ func TestRoutingTable_LeftOverData(t *testing.T) {
 	for partID := uint64(0); partID < c1.PartitionCount; partID++ {
 		part := rt1.primary.PartitionByID(partID)
 		ts := mockfragment.New()
-		ts.Fill()
+		ts.Put("key", "value")
 		part.Map().Store("test-data", ts)
 	}
 
@@ -58,7 +60,7 @@ func TestRoutingTable_LeftOverData(t *testing.T) {
 	for partID := uint64(0); partID < c2.PartitionCount; partID++ {
 		part := rt2.primary.PartitionByID(partID)
 		ts := mockfragment.New()
-		ts.Fill()
+		ts.Put("key", "value")
 		part.Map().Store("test-data", ts)
 	}
 
@@ -71,4 +73,82 @@ func TestRoutingTable_LeftOverData(t *testing.T) {
 		}
 	}
 
+}
+
+func TestRoutingTable_BusyFragments(t *testing.T) {
+	cluster := newTestCluster()
+	defer func() { require.NoError(t, cluster.shutdown()) }()
+	r, err := cluster.addNode(nil)
+	require.NoError(t, err)
+
+	r.Lock()
+	defer r.Unlock()
+	primary, backup := mockfragment.New(), mockfragment.New()
+	r.primary.PartitionByID(0).Map().Store("busy", primary)
+	r.backup.PartitionByID(1).Map().Store("busy", backup)
+	unreachable := newUnreachableOwners()
+
+	// Busy fragments must be reported even when empty. Other probes still work.
+	primary.Lock()
+	backup.Lock()
+	_, primaryKnown := r.partitionKeyCount(0, r.This(), false, unreachable)
+	_, backupKnown := r.partitionKeyCount(1, r.This(), true, unreachable)
+	count, known := r.partitionKeyCount(2, r.This(), false, unreachable)
+	reports, err := r.updateRoutingTableOnCluster()
+	backup.Unlock()
+	primary.Unlock()
+	require.NoError(t, err)
+	require.False(t, primaryKnown)
+	require.False(t, backupKnown)
+	require.True(t, known)
+	require.Zero(t, count)
+	require.Equal(t, &leftOverDataReport{Partitions: []uint64{0}, Backups: []uint64{1}}, reports[r.This()])
+
+	reports, err = r.updateRoutingTableOnCluster()
+	require.NoError(t, err)
+	require.Equal(t, &leftOverDataReport{}, reports[r.This()])
+
+	for id, f := range []*mockfragment.MockFragment{primary, backup} {
+		f.Put("key", "value")
+		count, known := r.partitionKeyCount(uint64(id), r.This(), f == backup, unreachable)
+		require.True(t, known)
+		require.Equal(t, int64(1), count)
+	}
+}
+
+func TestRoutingTable_BootstrapWithBusyFragment(t *testing.T) {
+	for _, kind := range []partitions.Kind{partitions.PRIMARY, partitions.BACKUP} {
+		t.Run(kind.String(), func(t *testing.T) {
+			cluster := newTestCluster()
+			defer func() { require.NoError(t, cluster.shutdown()) }()
+			addNode := func() *RoutingTable {
+				t.Helper()
+				c := testutil.NewConfig()
+				if kind == partitions.BACKUP {
+					c.ReplicaCount = 2
+				}
+				c.BootstrapTimeout = time.Second
+				r, err := cluster.addNode(c)
+				require.NoError(t, err)
+				return r
+			}
+			first, leaving := addNode(), addNode()
+			require.NoError(t, leaving.CheckBootstrap())
+
+			ps := first.primary
+			if kind == partitions.BACKUP {
+				ps = first.backup
+			}
+			f := mockfragment.New()
+			f.Put("key", "value")
+			ps.PartitionByID(0).Map().Store("dmap.busy", f)
+			f.Lock()
+			defer f.Unlock()
+
+			// The replacement must bootstrap before eviction or migration releases the lock.
+			require.NoError(t, leaving.Shutdown(context.Background()))
+			replacement := addNode()
+			require.NoError(t, replacement.CheckBootstrap())
+		})
+	}
 }

@@ -22,6 +22,7 @@ import (
 	"github.com/olric-data/olric/internal/cluster/partitions"
 	"github.com/olric-data/olric/internal/testcluster"
 	"github.com/olric-data/olric/internal/testutil"
+	"github.com/stretchr/testify/require"
 )
 
 func TestDMap_Fragment(t *testing.T) {
@@ -41,10 +42,18 @@ func TestDMap_Fragment(t *testing.T) {
 	})
 
 	t.Run("newFragment", func(t *testing.T) {
-		_, err := dm.newFragment()
+		f, err := dm.newFragment()
 		if err != nil {
 			t.Fatalf("Expected nil. Got: %v", err)
 		}
+
+		f.Lock()
+		_, ok := f.TryStats()
+		f.Unlock()
+		require.False(t, ok)
+		stats, ok := f.TryStats()
+		require.True(t, ok)
+		require.Equal(t, f.Stats(), stats)
 	})
 
 	t.Run("loadFragment -- errFragmentNotFound", func(t *testing.T) {

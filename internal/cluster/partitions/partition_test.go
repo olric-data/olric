@@ -25,10 +25,15 @@ import (
 
 type testFragment struct {
 	length int
+	busy   bool
 }
 
 func (tf *testFragment) Stats() storage.Stats {
 	return storage.Stats{Length: tf.length}
+}
+
+func (tf *testFragment) TryStats() (storage.Stats, bool) {
+	return tf.Stats(), !tf.busy
 }
 
 func (tf *testFragment) Name() string {
@@ -85,5 +90,13 @@ func TestPartition(t *testing.T) {
 		p.Map().Store("s2", s2)
 		length := p.Length()
 		require.Equal(t, 30, length)
+
+		length, ok := p.TryLength()
+		require.True(t, ok)
+		require.Equal(t, 30, length)
+
+		s2.busy = true
+		_, ok = p.TryLength()
+		require.False(t, ok)
 	})
 }
