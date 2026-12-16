@@ -23,6 +23,7 @@ import (
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/require"
 
+	"github.com/olric-data/olric/internal/discovery"
 	"github.com/olric-data/olric/internal/testutil"
 )
 
@@ -547,22 +548,31 @@ func TestDMapPipeline_EmbeddedClient(t *testing.T) {
 	}
 }
 
-func TestDMapPipeline_setOrGetClusterClient(t *testing.T) {
+func TestDMapPipeline_EmbeddedRouting(t *testing.T) {
 	cluster := newTestOlricCluster(t)
 	db := cluster.addMember(t)
+	dm, err := db.NewEmbeddedClient().NewDMap("mydmap")
+	require.NoError(t, err)
+	pipe, err := dm.Pipeline()
+	require.NoError(t, err)
+	defer pipe.Close()
+	require.Nil(t, dm.(*EmbeddedDMap).clusterClient)
 
+	// NodeLeave can precede the next routing table.
 	ctx := context.Background()
-	c := db.NewEmbeddedClient()
-	defer func() {
-		require.NoError(t, c.Close(ctx))
-	}()
+	get := pipe.Get(ctx, "key")
+	part := db.primary.PartitionByID(get.partID)
+	part.SetOwners([]discovery.Member{{Name: "departed"}})
+	require.ErrorIs(t, pipe.Exec(ctx), ErrServerGone)
+	_, err = get.Result()
+	require.ErrorIs(t, err, ErrServerGone)
+	require.NotContains(t, db.client.Addresses(), "departed")
 
-	dm, err := c.NewDMap("mydmap")
-	require.NoError(t, err)
-
-	pipeOne, err := dm.Pipeline()
-	require.NoError(t, err)
-	defer pipeOne.Close()
-
-	require.NotNil(t, dm.(*EmbeddedDMap).clusterClient)
+	part.SetOwners([]discovery.Member{db.rt.This()})
+	require.NoError(t, pipe.Discard())
+	get = pipe.Get(ctx, "key")
+	require.NoError(t, pipe.Exec(ctx))
+	_, err = get.Result()
+	require.ErrorIs(t, err, ErrKeyNotFound)
+	require.Same(t, db.client, pipe.dm.client)
 }

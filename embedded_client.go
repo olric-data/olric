@@ -104,11 +104,11 @@ func (dm *EmbeddedDMap) setOrGetClusterClient() (Client, error) {
 // Redis client has retransmission logic in case of timeouts, pipeline
 // can be retransmitted and commands can be executed more than once.
 func (dm *EmbeddedDMap) Pipeline(opts ...PipelineOption) (*DMapPipeline, error) {
-	cc, err := dm.setOrGetClusterClient()
-	if err != nil {
+	db := dm.client.db
+	if err := db.isOperable(); err != nil {
 		return nil, err
 	}
-
+	cc := ClusterClient{client: db.client, embedded: db, partitionCount: db.config.PartitionCount}
 	clusterDMap, err := cc.NewDMap(dm.name)
 	if err != nil {
 		return nil, err
