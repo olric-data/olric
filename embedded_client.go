@@ -108,7 +108,7 @@ func (dm *EmbeddedDMap) Pipeline(opts ...PipelineOption) (*DMapPipeline, error) 
 	if err := db.isOperable(); err != nil {
 		return nil, err
 	}
-	cc := ClusterClient{client: db.client, primary: db.primary, partitionCount: db.config.PartitionCount}
+	cc := ClusterClient{client: db.client, embedded: db, partitionCount: db.config.PartitionCount}
 	clusterDMap, err := cc.NewDMap(dm.name)
 	if err != nil {
 		return nil, err
