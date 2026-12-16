@@ -486,6 +486,13 @@ func (dp *DMapPipeline) IncrByFloat(ctx context.Context, key string, delta float
 func (dp *DMapPipeline) execOnPartition(ctx context.Context, partID uint64) error {
 	rc, err := dp.dm.clusterClient.clientByPartID(partID)
 	if err != nil {
+		// Futures still need a result when the owner has left.
+		dp.mtx.Lock()
+		defer dp.mtx.Unlock()
+		for _, cmd := range dp.commands[partID] {
+			cmd.SetErr(err)
+			dp.result[partID] = append(dp.result[partID], cmd)
+		}
 		return err
 	}
 	// There is no need to protect dp.commands map and its content.
@@ -533,13 +540,12 @@ func (dp *DMapPipeline) Exec(ctx context.Context) error {
 
 	var errGr errgroup.Group
 	sem := semaphore.NewWeighted(int64(dp.concurrency))
-	for i := uint64(0); i < dp.dm.clusterClient.partitionCount; i++ {
+	for partID := range dp.commands {
 		err := sem.Acquire(ctx, 1)
 		if err != nil {
 			return err
 		}
 
-		partID := i
 		errGr.Go(func() error {
 			defer sem.Release(1)
 			// If execOnPartition returns an error, it will eventually stop

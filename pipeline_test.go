@@ -23,6 +23,7 @@ import (
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/require"
 
+	"github.com/olric-data/olric/internal/discovery"
 	"github.com/olric-data/olric/internal/testutil"
 )
 
@@ -557,15 +558,21 @@ func TestDMapPipeline_EmbeddedRouting(t *testing.T) {
 	defer pipe.Close()
 	require.Nil(t, dm.(*EmbeddedDMap).clusterClient)
 
-	// A pipeline created before the join must use the new owner's shared connection pool.
-	peer := cluster.addMember(t)
-	require.Eventually(t, func() bool {
-		for id := range db.config.PartitionCount {
-			if db.primary.PartitionByID(id).Owner().Name == peer.name {
-				rc, err := pipe.dm.clusterClient.clientByPartID(id)
-				return err == nil && rc == db.client.Get(peer.name)
-			}
-		}
-		return false
-	}, time.Second, 10*time.Millisecond)
+	// NodeLeave can precede the next routing table.
+	ctx := context.Background()
+	get := pipe.Get(ctx, "key")
+	part := db.primary.PartitionByID(get.partID)
+	part.SetOwners([]discovery.Member{{Name: "departed"}})
+	require.ErrorIs(t, pipe.Exec(ctx), ErrServerGone)
+	_, err = get.Result()
+	require.ErrorIs(t, err, ErrServerGone)
+	require.NotContains(t, db.client.Addresses(), "departed")
+
+	part.SetOwners([]discovery.Member{db.rt.This()})
+	require.NoError(t, pipe.Discard())
+	get = pipe.Get(ctx, "key")
+	require.NoError(t, pipe.Exec(ctx))
+	_, err = get.Result()
+	require.ErrorIs(t, err, ErrKeyNotFound)
+	require.Same(t, db.client, pipe.dm.client)
 }

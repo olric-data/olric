@@ -70,8 +70,8 @@ func (dm *ClusterDMap) Name() string {
 
 // processProtocolError processes protocol-related errors and translates them into defined application-level errors.
 func processProtocolError(err error) error {
-	if err == nil {
-		return nil
+	if err == nil || err == ErrServerGone {
+		return err
 	}
 	if errors.Is(err, redis.Nil) {
 		return ErrKeyNotFound
@@ -108,12 +108,16 @@ func (dm *ClusterDMap) writePutCommand(c *dmap.PutConfig, key string, value []by
 }
 
 func (cl *ClusterClient) clientByPartID(partID uint64) (*redis.Client, error) {
-	if cl.primary != nil {
-		owners := cl.primary.PartitionByID(partID).Owners()
-		if len(owners) == 0 {
-			return nil, fmt.Errorf("primary owners list for %d is empty", partID)
+	if db := cl.embedded; db != nil {
+		// NodeLeave closes the pool before the new owners arrive. Don't reopen it.
+		members := db.rt.Members()
+		members.RLock()
+		defer members.RUnlock()
+		owner := db.primary.PartitionByID(partID).Owner()
+		if _, err := members.Get(owner.ID); err != nil || db.ctx.Err() != nil {
+			return nil, ErrServerGone
 		}
-		return cl.client.Get(owners[len(owners)-1].String()), nil
+		return cl.client.Get(owner.String()), nil
 	}
 	raw := cl.routingTable.Load()
 	if raw == nil {
@@ -572,7 +576,7 @@ func (dm *ClusterDMap) Destroy(ctx context.Context) error {
 
 // ClusterClient is a client for managing and interacting with a distributed cluster of nodes.
 type ClusterClient struct {
-	primary        *partitions.Partitions // Embedded pipelines use the member's live partition owners.
+	embedded       *Olric
 	client         *server.Client
 	config         *clusterClientConfig
 	logger         *log.Logger
