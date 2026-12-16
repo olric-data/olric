@@ -81,6 +81,10 @@ type Client struct {
 	// Default is 10 connections per every available CPU as reported by runtime.GOMAXPROCS.
 	PoolSize int
 
+	// PipelinePoolSize sets the size of the dedicated go-redis pipeline pool.
+	// Zero uses the go-redis default. A negative value uses the regular pool.
+	PipelinePoolSize int
+
 	// Minimum number of idle connections which is useful when establishing
 	// new connection is slow.
 	MinIdleConns int
@@ -211,6 +215,8 @@ func (c *Client) RedisOptions() *redis.Options {
 		ConnMaxIdleTime: c.IdleTimeout,
 		TLSConfig:       c.TLSConfig,
 		Limiter:         c.Limiter,
+
+		PipelinePoolSize: c.PipelinePoolSize,
 	}
 	if c.Authentication.Enabled() {
 		options.Password = c.Authentication.Password

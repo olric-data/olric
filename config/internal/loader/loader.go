@@ -55,6 +55,8 @@ type client struct {
 	MaxConnAge      string `yaml:"maxConnAge"`
 	PoolTimeout     string `yaml:"poolTimeout"`
 	IdleTimeout     string `yaml:"idleTimeout"`
+
+	PipelinePoolSize int `yaml:"pipelinePoolSize"`
 }
 
 // logging contains configuration variables of logging section of config file.

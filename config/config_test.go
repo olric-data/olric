@@ -53,6 +53,7 @@ client:
   maxRetryBackoff: 520ms
   poolFIFO: true
   poolSize: 10
+  pipelinePoolSize: -1
   minIdleConns: 5
   maxConnAge: 2h
   poolTimeout: 4s
@@ -166,6 +167,7 @@ func TestConfig(t *testing.T) {
 	c.Client.MaxRetryBackoff = 520 * time.Millisecond
 	c.Client.PoolFIFO = true
 	c.Client.PoolSize = 10
+	c.Client.PipelinePoolSize = -1
 	c.Client.MinIdleConns = 5
 	c.Client.MaxConnAge = 2 * time.Hour
 	c.Client.PoolTimeout = 4 * time.Second
@@ -235,6 +237,7 @@ func TestConfig(t *testing.T) {
 	lc.Client.Dialer = nil
 
 	require.Equal(t, c, lc)
+	require.Equal(t, -1, lc.Client.RedisOptions().PipelinePoolSize)
 }
 
 func TestConfig_Initialize(t *testing.T) {

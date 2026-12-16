@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/olric-data/olric/config"
 	"github.com/olric-data/olric/internal/discovery"
 	"github.com/olric-data/olric/internal/dmap"
 	"github.com/olric-data/olric/internal/protocol"
@@ -82,8 +83,9 @@ func (dm *EmbeddedDMap) setOrGetClusterClient() (Client, error) {
 		return dm.clusterClient, nil
 	}
 
-	// Create a new cluster client here.
-	c, err := NewClusterClient([]string{dm.client.db.rt.This().String()})
+	cfg := config.NewClient()
+	cfg.PipelinePoolSize = dm.client.db.config.Client.PipelinePoolSize
+	c, err := NewClusterClient([]string{dm.client.db.rt.This().String()}, WithConfig(cfg))
 	if err != nil {
 		return nil, err
 	}

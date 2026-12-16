@@ -508,7 +508,9 @@ func TestDMapPipeline_ErrNotReady(t *testing.T) {
 
 func TestDMapPipeline_EmbeddedClient(t *testing.T) {
 	cluster := newTestOlricCluster(t)
-	db := cluster.addMember(t)
+	cfg := testutil.NewConfig()
+	cfg.Client.PipelinePoolSize = -1
+	db := cluster.addMemberWithConfig(t, cfg)
 
 	ctx := context.Background()
 	c := db.NewEmbeddedClient()
@@ -523,6 +525,7 @@ func TestDMapPipeline_EmbeddedClient(t *testing.T) {
 	pipe, err := dm.Pipeline()
 	require.NoError(t, err)
 	defer pipe.Close()
+	require.Equal(t, -1, pipe.dm.client.Get(db.name).Options().PipelinePoolSize)
 
 	for i := 0; i < 100; i++ {
 		fp, err := pipe.Put(ctx, testutil.ToKey(i), testutil.ToVal(i))
