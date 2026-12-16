@@ -547,22 +547,25 @@ func TestDMapPipeline_EmbeddedClient(t *testing.T) {
 	}
 }
 
-func TestDMapPipeline_setOrGetClusterClient(t *testing.T) {
+func TestDMapPipeline_EmbeddedRouting(t *testing.T) {
 	cluster := newTestOlricCluster(t)
 	db := cluster.addMember(t)
-
-	ctx := context.Background()
-	c := db.NewEmbeddedClient()
-	defer func() {
-		require.NoError(t, c.Close(ctx))
-	}()
-
-	dm, err := c.NewDMap("mydmap")
+	dm, err := db.NewEmbeddedClient().NewDMap("mydmap")
 	require.NoError(t, err)
-
-	pipeOne, err := dm.Pipeline()
+	pipe, err := dm.Pipeline()
 	require.NoError(t, err)
-	defer pipeOne.Close()
+	defer pipe.Close()
+	require.Nil(t, dm.(*EmbeddedDMap).clusterClient)
 
-	require.NotNil(t, dm.(*EmbeddedDMap).clusterClient)
+	// A pipeline created before the join must use the new owner's shared connection pool.
+	peer := cluster.addMember(t)
+	require.Eventually(t, func() bool {
+		for id := range db.config.PartitionCount {
+			if db.primary.PartitionByID(id).Owner().Name == peer.name {
+				rc, err := pipe.dm.clusterClient.clientByPartID(id)
+				return err == nil && rc == db.client.Get(peer.name)
+			}
+		}
+		return false
+	}, time.Second, 10*time.Millisecond)
 }
