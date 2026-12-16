@@ -108,6 +108,13 @@ func (dm *ClusterDMap) writePutCommand(c *dmap.PutConfig, key string, value []by
 }
 
 func (cl *ClusterClient) clientByPartID(partID uint64) (*redis.Client, error) {
+	if cl.primary != nil {
+		owners := cl.primary.PartitionByID(partID).Owners()
+		if len(owners) == 0 {
+			return nil, fmt.Errorf("primary owners list for %d is empty", partID)
+		}
+		return cl.client.Get(owners[len(owners)-1].String()), nil
+	}
 	raw := cl.routingTable.Load()
 	if raw == nil {
 		return nil, fmt.Errorf("routing table is empty")
@@ -565,6 +572,7 @@ func (dm *ClusterDMap) Destroy(ctx context.Context) error {
 
 // ClusterClient is a client for managing and interacting with a distributed cluster of nodes.
 type ClusterClient struct {
+	primary        *partitions.Partitions // Embedded pipelines use the member's live partition owners.
 	client         *server.Client
 	config         *clusterClientConfig
 	logger         *log.Logger
