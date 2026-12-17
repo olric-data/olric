@@ -15,6 +15,8 @@
 package routingtable
 
 import (
+	"context"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -37,4 +39,43 @@ func TestRoutingTable_Callback(t *testing.T) {
 	if modified != 1 {
 		t.Fatalf("Expected number: 1. Got: %v", modified)
 	}
+}
+
+func TestRoutingTable_runCallbacksInBackgroundDuringShutdown(t *testing.T) {
+	cluster := newTestCluster()
+	defer cluster.cancel()
+
+	rt, err := cluster.addNode(testutil.NewConfig())
+	if err != nil {
+		t.Fatalf("Expected nil. Got: %v", err)
+	}
+	// A slow callback keeps Shutdown waiting on callbacks that are running.
+	rt.AddCallback(func() { time.Sleep(time.Millisecond) })
+
+	// Command handlers keep starting callbacks while the routing table shuts
+	// down and after it has. Under the race detector, a wg.Add that isn't
+	// ordered before Shutdown's wg.Wait is reported.
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				case <-time.After(100 * time.Microsecond):
+					rt.runCallbacksInBackground()
+				}
+			}
+		}()
+	}
+	time.Sleep(10 * time.Millisecond)
+	if err := rt.Shutdown(context.Background()); err != nil {
+		t.Fatalf("Expected nil. Got: %v", err)
+	}
+	time.Sleep(10 * time.Millisecond)
+	close(stop)
+	wg.Wait()
 }

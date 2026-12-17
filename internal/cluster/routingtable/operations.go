@@ -123,7 +123,6 @@ func (r *RoutingTable) updateRoutingCommandHandler(conn redcon.Conn, cmd redcon.
 	}
 
 	// Call balancer to distribute load evenly
-	r.wg.Add(1)
-	go r.runCallbacks()
+	r.runCallbacksInBackground()
 	conn.WriteBulk(value)
 }

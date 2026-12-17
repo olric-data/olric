@@ -21,6 +21,22 @@ func (r *RoutingTable) AddCallback(f func()) {
 	r.callbacks = append(r.callbacks, f)
 }
 
+// runCallbacksInBackground runs the callbacks in a goroutine that Shutdown
+// waits for, unless the routing table is already shutting down. Command
+// handlers call it, and wg doesn't track them, so wgMtx keeps their wg.Add
+// from racing with Shutdown's wg.Wait.
+func (r *RoutingTable) runCallbacksInBackground() {
+	r.wgMtx.RLock()
+	defer r.wgMtx.RUnlock()
+	select {
+	case <-r.ctx.Done():
+		return
+	default:
+	}
+	r.wg.Add(1)
+	go r.runCallbacks()
+}
+
 func (r *RoutingTable) runCallbacks() {
 	defer r.wg.Done()
 

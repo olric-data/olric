@@ -77,6 +77,9 @@ type RoutingTable struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
+	// wgMtx orders wg.Add calls from command handlers, which the
+	// WaitGroup doesn't track, before Shutdown cancels ctx and waits.
+	wgMtx sync.RWMutex
 }
 
 func registerErrors() {
@@ -463,7 +466,9 @@ func (r *RoutingTable) Shutdown(ctx context.Context) error {
 		return err
 	}
 
+	r.wgMtx.Lock()
 	r.cancel()
+	r.wgMtx.Unlock()
 	done := make(chan struct{})
 	go func() {
 		r.wg.Wait()
