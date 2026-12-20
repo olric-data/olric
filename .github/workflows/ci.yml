@@ -42,3 +42,6 @@ jobs:
 
     - name: Run tests
       run: make test
+
+    - name: Run tests with the race detector
+      run: make test-race
