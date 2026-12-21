@@ -17,6 +17,7 @@ package mockfragment
 import (
 	"crypto/rand"
 	"fmt"
+	"maps"
 	mrand "math/rand"
 	"sync"
 
@@ -91,13 +92,16 @@ func (f *MockFragment) Fill() {
 		return fmt.Sprintf("%X", b)
 	}
 	num := mrand.Intn(100)
-	for i := 0; i < num; i++ {
+	for i := range num {
 		f.Put(randKey(), i)
 	}
 }
 
+// Result returns a copy of the results recorded by Move.
 func (f *MockFragment) Result() map[partitions.Kind]map[uint64]Result {
-	return f.result
+	f.RLock()
+	defer f.RUnlock()
+	return maps.Clone(f.result)
 }
 
 func (f *MockFragment) Move(part *partitions.Partition, name string, owners []discovery.Member) error {

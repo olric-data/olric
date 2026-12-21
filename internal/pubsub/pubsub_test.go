@@ -35,7 +35,8 @@ import (
 	"github.com/tidwall/redcon"
 )
 
-func testPubSubServer(addr string, done chan bool) {
+// testPubSubServer starts a server on addr and closes it when the test ends.
+func testPubSubServer(t *testing.T, addr string, done chan bool) {
 	var ps PubSub
 	go func() {
 		tch := time.NewTicker(time.Millisecond * 5)
@@ -68,7 +69,7 @@ func testPubSubServer(addr string, done chan bool) {
 			ps.Publish(channel, message)
 		}
 	}()
-	panic(redcon.ListenAndServe(addr, func(conn redcon.Conn, cmd redcon.Command) {
+	srv := redcon.NewServer(addr, func(conn redcon.Conn, cmd redcon.Command) {
 		switch strings.ToLower(string(cmd.Args[0])) {
 		default:
 			conn.WriteError("ERR unknown command '" +
@@ -96,13 +97,22 @@ func testPubSubServer(addr string, done chan bool) {
 				}
 			}
 		}
-	}, nil, nil))
+	}, nil, nil)
+
+	signal := make(chan error, 1)
+	go func() {
+		_ = srv.ListenServeAndSignal(signal)
+	}()
+	require.NoError(t, <-signal)
+	t.Cleanup(func() {
+		require.NoError(t, srv.Close())
+	})
 }
 
 func TestPubSub(t *testing.T) {
 	addr := ":12346"
 	done := make(chan bool)
-	go testPubSubServer(addr, done)
+	testPubSubServer(t, addr, done)
 
 	final := make(chan bool)
 	go func() {
@@ -117,11 +127,11 @@ func TestPubSub(t *testing.T) {
 	// create 10 connections
 	var wg sync.WaitGroup
 	wg.Add(10)
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		go func(i int) {
 			defer wg.Done()
 			var conn net.Conn
-			for i := 0; i < 5; i++ {
+			for range 5 {
 				var err error
 				conn, err = net.Dial("tcp", addr)
 				if err != nil {
