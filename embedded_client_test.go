@@ -27,6 +27,15 @@ import (
 	"golang.org/x/sync/errgroup"
 )
 
+// newTestEmbeddedDMap starts a one-member cluster and returns the "mydmap" DMap through an embedded client.
+func newTestEmbeddedDMap(t *testing.T) DMap {
+	cluster := newTestOlricCluster(t)
+	db := cluster.addMember(t)
+	dm, err := db.NewEmbeddedClient().NewDMap("mydmap")
+	require.NoError(t, err)
+	return dm
+}
+
 func TestEmbeddedClient_NewDMap(t *testing.T) {
 	cluster := newTestOlricCluster(t)
 	db := cluster.addMember(t)
@@ -37,99 +46,42 @@ func TestEmbeddedClient_NewDMap(t *testing.T) {
 }
 
 func TestEmbeddedClient_DMap_Put(t *testing.T) {
-	cluster := newTestOlricCluster(t)
-	db := cluster.addMember(t)
+	dm := newTestEmbeddedDMap(t)
 
-	e := db.NewEmbeddedClient()
-	dm, err := e.NewDMap("mydmap")
-	require.NoError(t, err)
-
-	err = dm.Put(context.Background(), "mykey", "myvalue")
+	err := dm.Put(context.Background(), "mykey", "myvalue")
 	require.NoError(t, err)
 }
 
-func TestEmbeddedClient_DMap_Put_EX(t *testing.T) {
-	cluster := newTestOlricCluster(t)
-	db := cluster.addMember(t)
+func TestEmbeddedClient_DMap_Put_Expiration(t *testing.T) {
+	tests := []struct {
+		name string
+		opt  func() PutOption // called inside the subtest so EXAT and PXAT use the current time
+		wait time.Duration
+	}{
+		{"EX", func() PutOption { return EX(time.Second) }, time.Second},
+		{"PX", func() PutOption { return PX(time.Millisecond) }, time.Millisecond},
+		{"EXAT", func() PutOption { return EXAT(time.Duration(time.Now().Add(time.Second).UnixNano())) }, time.Second},
+		{"PXAT", func() PutOption { return PXAT(time.Duration(time.Now().Add(time.Millisecond).UnixNano())) }, time.Millisecond},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dm := newTestEmbeddedDMap(t)
+			ctx := context.Background()
 
-	ctx := context.Background()
-	e := db.NewEmbeddedClient()
-	dm, err := e.NewDMap("mydmap")
-	require.NoError(t, err)
+			require.NoError(t, dm.Put(ctx, "mykey", "myvalue", tt.opt()))
+			<-time.After(tt.wait)
 
-	err = dm.Put(ctx, "mykey", "myvalue", EX(time.Second))
-	require.NoError(t, err)
-
-	<-time.After(time.Second)
-
-	_, err = dm.Get(ctx, "mykey")
-	require.ErrorIs(t, err, ErrKeyNotFound)
-}
-
-func TestEmbeddedClient_DMap_Put_PX(t *testing.T) {
-	cluster := newTestOlricCluster(t)
-	db := cluster.addMember(t)
-
-	ctx := context.Background()
-	e := db.NewEmbeddedClient()
-	dm, err := e.NewDMap("mydmap")
-	require.NoError(t, err)
-
-	err = dm.Put(ctx, "mykey", "myvalue", PX(time.Millisecond))
-	require.NoError(t, err)
-
-	<-time.After(time.Millisecond)
-
-	_, err = dm.Get(ctx, "mykey")
-	require.ErrorIs(t, err, ErrKeyNotFound)
-}
-
-func TestEmbeddedClient_DMap_Put_EXAT(t *testing.T) {
-	cluster := newTestOlricCluster(t)
-	db := cluster.addMember(t)
-
-	ctx := context.Background()
-	e := db.NewEmbeddedClient()
-	dm, err := e.NewDMap("mydmap")
-	require.NoError(t, err)
-
-	err = dm.Put(ctx, "mykey", "myvalue", EXAT(time.Duration(time.Now().Add(time.Second).UnixNano())))
-	require.NoError(t, err)
-
-	<-time.After(time.Second)
-
-	_, err = dm.Get(ctx, "mykey")
-	require.ErrorIs(t, err, ErrKeyNotFound)
-}
-
-func TestEmbeddedClient_DMap_Put_PXAT(t *testing.T) {
-	cluster := newTestOlricCluster(t)
-	db := cluster.addMember(t)
-
-	ctx := context.Background()
-	e := db.NewEmbeddedClient()
-	dm, err := e.NewDMap("mydmap")
-	require.NoError(t, err)
-
-	err = dm.Put(ctx, "mykey", "myvalue", PXAT(time.Duration(time.Now().Add(time.Millisecond).UnixNano())))
-	require.NoError(t, err)
-
-	<-time.After(time.Millisecond)
-
-	_, err = dm.Get(ctx, "mykey")
-	require.ErrorIs(t, err, ErrKeyNotFound)
+			_, err := dm.Get(ctx, "mykey")
+			require.ErrorIs(t, err, ErrKeyNotFound)
+		})
+	}
 }
 
 func TestEmbeddedClient_DMap_Put_NX(t *testing.T) {
-	cluster := newTestOlricCluster(t)
-	db := cluster.addMember(t)
-
+	dm := newTestEmbeddedDMap(t)
 	ctx := context.Background()
-	e := db.NewEmbeddedClient()
-	dm, err := e.NewDMap("mydmap")
-	require.NoError(t, err)
 
-	err = dm.Put(ctx, "mykey", "myvalue", NX())
+	err := dm.Put(ctx, "mykey", "myvalue", NX())
 	require.NoError(t, err)
 
 	<-time.After(time.Millisecond)
@@ -139,27 +91,17 @@ func TestEmbeddedClient_DMap_Put_NX(t *testing.T) {
 }
 
 func TestEmbeddedClient_DMap_Put_XX(t *testing.T) {
-	cluster := newTestOlricCluster(t)
-	db := cluster.addMember(t)
-
+	dm := newTestEmbeddedDMap(t)
 	ctx := context.Background()
-	e := db.NewEmbeddedClient()
-	dm, err := e.NewDMap("mydmap")
-	require.NoError(t, err)
 
-	err = dm.Put(ctx, "mykey", "myvalue", XX())
+	err := dm.Put(ctx, "mykey", "myvalue", XX())
 	require.ErrorIs(t, err, ErrKeyNotFound)
 }
 
 func TestEmbeddedClient_DMap_Get(t *testing.T) {
-	cluster := newTestOlricCluster(t)
-	db := cluster.addMember(t)
+	dm := newTestEmbeddedDMap(t)
 
-	e := db.NewEmbeddedClient()
-	dm, err := e.NewDMap("mydmap")
-	require.NoError(t, err)
-
-	err = dm.Put(context.Background(), "mykey", "myvalue")
+	err := dm.Put(context.Background(), "mykey", "myvalue")
 	require.NoError(t, err)
 
 	gr, err := dm.Get(context.Background(), "mykey")
@@ -171,14 +113,9 @@ func TestEmbeddedClient_DMap_Get(t *testing.T) {
 }
 
 func TestEmbeddedClient_DMap_Delete(t *testing.T) {
-	cluster := newTestOlricCluster(t)
-	db := cluster.addMember(t)
+	dm := newTestEmbeddedDMap(t)
 
-	e := db.NewEmbeddedClient()
-	dm, err := e.NewDMap("mydmap")
-	require.NoError(t, err)
-
-	err = dm.Put(context.Background(), "mykey", "myvalue")
+	err := dm.Put(context.Background(), "mykey", "myvalue")
 	require.NoError(t, err)
 
 	count, err := dm.Delete(context.Background(), "mykey")
@@ -190,17 +127,12 @@ func TestEmbeddedClient_DMap_Delete(t *testing.T) {
 }
 
 func TestEmbeddedClient_DMap_Delete_Many_Keys(t *testing.T) {
-	cluster := newTestOlricCluster(t)
-	db := cluster.addMember(t)
-
-	e := db.NewEmbeddedClient()
-	dm, err := e.NewDMap("mydmap")
-	require.NoError(t, err)
+	dm := newTestEmbeddedDMap(t)
 
 	var keys []string
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		key := testutil.ToKey(i)
-		err = dm.Put(context.Background(), key, "myvalue")
+		err := dm.Put(context.Background(), key, "myvalue")
 		require.NoError(t, err)
 		keys = append(keys, key)
 	}
@@ -211,16 +143,11 @@ func TestEmbeddedClient_DMap_Delete_Many_Keys(t *testing.T) {
 }
 
 func TestEmbeddedClient_DMap_Atomic_Incr(t *testing.T) {
-	cluster := newTestOlricCluster(t)
-	db := cluster.addMember(t)
-
-	e := db.NewEmbeddedClient()
-	dm, err := e.NewDMap("mydmap")
-	require.NoError(t, err)
+	dm := newTestEmbeddedDMap(t)
 
 	ctx := context.Background()
 	var errGr errgroup.Group
-	for i := 0; i < 100; i++ {
+	for range 100 {
 		errGr.Go(func() error {
 			_, err := dm.Incr(ctx, "mykey", 1)
 			return err
@@ -229,25 +156,24 @@ func TestEmbeddedClient_DMap_Atomic_Incr(t *testing.T) {
 	require.NoError(t, errGr.Wait())
 
 	gr, err := dm.Get(context.Background(), "mykey")
+	require.NoError(t, err)
+
 	res, err := gr.Int()
+	require.NoError(t, err)
+
 	require.NoError(t, err)
 	require.Equal(t, 100, res)
 }
 
 func TestEmbeddedClient_DMap_Atomic_Decr(t *testing.T) {
-	cluster := newTestOlricCluster(t)
-	db := cluster.addMember(t)
-
-	e := db.NewEmbeddedClient()
-	dm, err := e.NewDMap("mydmap")
-	require.NoError(t, err)
+	dm := newTestEmbeddedDMap(t)
 
 	ctx := context.Background()
-	err = dm.Put(ctx, "mykey", 100)
+	err := dm.Put(ctx, "mykey", 100)
 	require.NoError(t, err)
 
 	var errGr errgroup.Group
-	for i := 0; i < 100; i++ {
+	for range 100 {
 		errGr.Go(func() error {
 			_, err := dm.Decr(ctx, "mykey", 1)
 			return err
@@ -256,18 +182,15 @@ func TestEmbeddedClient_DMap_Atomic_Decr(t *testing.T) {
 	require.NoError(t, errGr.Wait())
 
 	gr, err := dm.Get(context.Background(), "mykey")
+	require.NoError(t, err)
+
 	res, err := gr.Int()
 	require.NoError(t, err)
 	require.Equal(t, 0, res)
 }
 
 func TestEmbeddedClient_DMap_GetPut(t *testing.T) {
-	cluster := newTestOlricCluster(t)
-	db := cluster.addMember(t)
-
-	e := db.NewEmbeddedClient()
-	dm, err := e.NewDMap("mydmap")
-	require.NoError(t, err)
+	dm := newTestEmbeddedDMap(t)
 
 	gr, err := dm.GetPut(context.Background(), "mykey", "myvalue")
 	require.NoError(t, err)
@@ -284,16 +207,11 @@ func TestEmbeddedClient_DMap_GetPut(t *testing.T) {
 }
 
 func TestEmbeddedClient_DMap_Atomic_IncrByFloat(t *testing.T) {
-	cluster := newTestOlricCluster(t)
-	db := cluster.addMember(t)
-
-	e := db.NewEmbeddedClient()
-	dm, err := e.NewDMap("mydmap")
-	require.NoError(t, err)
+	dm := newTestEmbeddedDMap(t)
 
 	ctx := context.Background()
 	var errGr errgroup.Group
-	for i := 0; i < 100; i++ {
+	for range 100 {
 		errGr.Go(func() error {
 			_, err := dm.IncrByFloat(ctx, "mykey", 1.2)
 			return err
@@ -302,21 +220,20 @@ func TestEmbeddedClient_DMap_Atomic_IncrByFloat(t *testing.T) {
 	require.NoError(t, errGr.Wait())
 
 	gr, err := dm.Get(context.Background(), "mykey")
+	require.NoError(t, err)
+
 	res, err := gr.Float64()
+	require.NoError(t, err)
+
 	require.NoError(t, err)
 	require.Equal(t, 120.0000000000002, res)
 }
 
 func TestEmbeddedClient_DMap_Expire(t *testing.T) {
-	cluster := newTestOlricCluster(t)
-	db := cluster.addMember(t)
-
-	e := db.NewEmbeddedClient()
-	dm, err := e.NewDMap("mydmap")
-	require.NoError(t, err)
+	dm := newTestEmbeddedDMap(t)
 
 	ctx := context.Background()
-	err = dm.Put(ctx, "mykey", "myvalue")
+	err := dm.Put(ctx, "mykey", "myvalue")
 	require.NoError(t, err)
 
 	err = dm.Expire(ctx, "mykey", time.Millisecond)
@@ -337,7 +254,7 @@ func TestEmbeddedClient_DMap_Destroy(t *testing.T) {
 	require.NoError(t, err)
 
 	ctx := context.Background()
-	for i := 0; i < 100; i++ {
+	for i := range 100 {
 		err = dm.Put(ctx, fmt.Sprintf("mykey-%d", i), "myvalue")
 		require.NoError(t, err)
 	}
@@ -358,12 +275,7 @@ func TestEmbeddedClient_DMap_Destroy(t *testing.T) {
 }
 
 func TestEmbeddedClient_DMap_Lock(t *testing.T) {
-	cluster := newTestOlricCluster(t)
-	db := cluster.addMember(t)
-
-	e := db.NewEmbeddedClient()
-	dm, err := e.NewDMap("mydmap")
-	require.NoError(t, err)
+	dm := newTestEmbeddedDMap(t)
 
 	ctx := context.Background()
 	key := "lock.key.test"
@@ -376,17 +288,12 @@ func TestEmbeddedClient_DMap_Lock(t *testing.T) {
 }
 
 func TestEmbeddedClient_DMap_Lock_ErrLockNotAcquired(t *testing.T) {
-	cluster := newTestOlricCluster(t)
-	db := cluster.addMember(t)
-
-	e := db.NewEmbeddedClient()
-	dm, err := e.NewDMap("mydmap")
-	require.NoError(t, err)
+	dm := newTestEmbeddedDMap(t)
 
 	ctx := context.Background()
 	key := "lock.key.test"
 
-	_, err = dm.Lock(ctx, key, time.Second)
+	_, err := dm.Lock(ctx, key, time.Second)
 	require.NoError(t, err)
 
 	_, err = dm.Lock(ctx, key, time.Millisecond)
@@ -394,12 +301,7 @@ func TestEmbeddedClient_DMap_Lock_ErrLockNotAcquired(t *testing.T) {
 }
 
 func TestEmbeddedClient_DMap_Lock_ErrNoSuchLock(t *testing.T) {
-	cluster := newTestOlricCluster(t)
-	db := cluster.addMember(t)
-
-	e := db.NewEmbeddedClient()
-	dm, err := e.NewDMap("mydmap")
-	require.NoError(t, err)
+	dm := newTestEmbeddedDMap(t)
 
 	ctx := context.Background()
 	key := "lock.key.test"
@@ -415,12 +317,7 @@ func TestEmbeddedClient_DMap_Lock_ErrNoSuchLock(t *testing.T) {
 }
 
 func TestEmbeddedClient_DMap_LockWithTimeout(t *testing.T) {
-	cluster := newTestOlricCluster(t)
-	db := cluster.addMember(t)
-
-	e := db.NewEmbeddedClient()
-	dm, err := e.NewDMap("mydmap")
-	require.NoError(t, err)
+	dm := newTestEmbeddedDMap(t)
 
 	ctx := context.Background()
 	key := "lock.key.test"
@@ -433,12 +330,7 @@ func TestEmbeddedClient_DMap_LockWithTimeout(t *testing.T) {
 }
 
 func TestEmbeddedClient_DMap_LockWithTimeout_Timeout(t *testing.T) {
-	cluster := newTestOlricCluster(t)
-	db := cluster.addMember(t)
-
-	e := db.NewEmbeddedClient()
-	dm, err := e.NewDMap("mydmap")
-	require.NoError(t, err)
+	dm := newTestEmbeddedDMap(t)
 
 	ctx := context.Background()
 	key := "lock.key.test"
@@ -453,17 +345,12 @@ func TestEmbeddedClient_DMap_LockWithTimeout_Timeout(t *testing.T) {
 }
 
 func TestEmbeddedClient_DMap_LockWithTimeout_ErrLockNotAcquired(t *testing.T) {
-	cluster := newTestOlricCluster(t)
-	db := cluster.addMember(t)
-
-	e := db.NewEmbeddedClient()
-	dm, err := e.NewDMap("mydmap")
-	require.NoError(t, err)
+	dm := newTestEmbeddedDMap(t)
 
 	ctx := context.Background()
 	key := "lock.key.test"
 
-	_, err = dm.LockWithTimeout(ctx, key, 10*time.Second, time.Second)
+	_, err := dm.LockWithTimeout(ctx, key, 10*time.Second, time.Second)
 	require.NoError(t, err)
 
 	_, err = dm.LockWithTimeout(ctx, key, 10*time.Second, time.Millisecond)
@@ -471,12 +358,7 @@ func TestEmbeddedClient_DMap_LockWithTimeout_ErrLockNotAcquired(t *testing.T) {
 }
 
 func TestEmbeddedClient_DMap_LockWithTimeout_ErrNoSuchLock(t *testing.T) {
-	cluster := newTestOlricCluster(t)
-	db := cluster.addMember(t)
-
-	e := db.NewEmbeddedClient()
-	dm, err := e.NewDMap("mydmap")
-	require.NoError(t, err)
+	dm := newTestEmbeddedDMap(t)
 
 	ctx := context.Background()
 	key := "lock.key.test"
@@ -492,12 +374,7 @@ func TestEmbeddedClient_DMap_LockWithTimeout_ErrNoSuchLock(t *testing.T) {
 }
 
 func TestEmbeddedClient_DMap_LockWithTimeout_ErrNoSuchLock_Timeout(t *testing.T) {
-	cluster := newTestOlricCluster(t)
-	db := cluster.addMember(t)
-
-	e := db.NewEmbeddedClient()
-	dm, err := e.NewDMap("mydmap")
-	require.NoError(t, err)
+	dm := newTestEmbeddedDMap(t)
 
 	ctx := context.Background()
 	key := "lock.key.test"
@@ -512,12 +389,7 @@ func TestEmbeddedClient_DMap_LockWithTimeout_ErrNoSuchLock_Timeout(t *testing.T)
 }
 
 func TestEmbeddedClient_DMap_LockWithTimeout_Then_Lease(t *testing.T) {
-	cluster := newTestOlricCluster(t)
-	db := cluster.addMember(t)
-
-	e := db.NewEmbeddedClient()
-	dm, err := e.NewDMap("mydmap")
-	require.NoError(t, err)
+	dm := newTestEmbeddedDMap(t)
 
 	ctx := context.Background()
 	key := "lock.key.test"
@@ -644,12 +516,7 @@ func TestEmbeddedClient_DMap_Put_PX_With_NX(t *testing.T) {
 // TestEmbeddedClient_DMap_CompareAndSwap_Standalone exercises basic CAS flow on
 // a single-node embedded cluster.
 func TestEmbeddedClient_DMap_CompareAndSwap_Standalone(t *testing.T) {
-	cluster := newTestOlricCluster(t)
-	db := cluster.addMember(t)
-
-	e := db.NewEmbeddedClient()
-	dm, err := e.NewDMap("mydmap")
-	require.NoError(t, err)
+	dm := newTestEmbeddedDMap(t)
 
 	ctx := context.Background()
 
@@ -769,7 +636,7 @@ func TestEmbeddedClient_DMap_CompareAndSwap_ConcurrentTwoNodes(t *testing.T) {
 	var wg errgroup.Group
 
 	increment := func(dm DMap) error {
-		for i := 0; i < perSide; i++ {
+		for range perSide {
 			for {
 				gr, err := dm.Get(ctx, "counter")
 				if err != nil {
