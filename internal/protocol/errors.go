@@ -20,6 +20,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/redis/go-redis/v9"
 	"github.com/tidwall/redcon"
 )
 
@@ -81,6 +82,13 @@ func GetPrefix(err error) string {
 func ConvertError(err error) error {
 	if err == nil {
 		return nil
+	}
+
+	// Only errors received from a RESP server carry a "PREFIX message" form.
+	// Local errors, such as context or network errors, are returned as they are.
+	var rerr redis.Error
+	if !errors.As(err, &rerr) {
+		return err
 	}
 
 	parsed := strings.SplitN(err.Error(), " ", 2)
