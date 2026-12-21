@@ -16,6 +16,7 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"strconv"
 	"testing"
@@ -56,9 +57,30 @@ func TestServer_Client_Get(t *testing.T) {
 	})
 }
 
+func TestServer_Client_RemoteContextError(t *testing.T) {
+	srv := newServer(t)
+	srv.ServeMux().HandleFunc(protocol.Generic.Ping, func(conn redcon.Conn, cmd redcon.Command) {
+		protocol.WriteError(conn, fmt.Errorf("probe: %w", context.DeadlineExceeded))
+	})
+
+	<-srv.StartedCtx.Done()
+
+	addr := net.JoinHostPort(srv.config.BindAddr, strconv.Itoa(srv.config.BindPort))
+	c := config.NewClient()
+	require.NoError(t, c.Sanitize())
+
+	cs := NewClient(c)
+	rc := cs.Get(addr)
+
+	ctx := context.Background()
+	cmd := protocol.NewPing().Command(ctx)
+	err := protocol.ConvertError(rc.Process(ctx, cmd))
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+}
+
 func TestServer_Client_Pick(t *testing.T) {
 	servers := make(map[string]*Server)
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		srv := newServer(t)
 		srv.ServeMux().HandleFunc(protocol.Generic.Ping, func(conn redcon.Conn, cmd redcon.Command) {
 			conn.WriteBulkString("pong")
@@ -79,7 +101,7 @@ func TestServer_Client_Pick(t *testing.T) {
 	// All the servers have been started.
 
 	clients := make(map[string]struct{})
-	for i := 0; i < 100; i++ {
+	for range 100 {
 		rc, err := cs.Pick()
 		require.NoError(t, err)
 
@@ -117,7 +139,7 @@ func TestServer_Client_Close(t *testing.T) {
 
 func TestServer_Client_Shutdown(t *testing.T) {
 	servers := make(map[string]*Server)
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		srv := newServer(t)
 		srv.ServeMux().HandleFunc(protocol.Generic.Ping, func(conn redcon.Conn, cmd redcon.Command) {
 			conn.WriteBulkString("pong")

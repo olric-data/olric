@@ -15,6 +15,7 @@
 package protocol
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -39,6 +40,8 @@ var errorWithPrefix = struct {
 
 func init() {
 	SetError("INVALIDARGUMENT", ErrInvalidArgument)
+	SetError("DEADLINEEXCEEDED", context.DeadlineExceeded)
+	SetError("CANCELED", context.Canceled)
 }
 
 func SetError(prefix string, err error) {
@@ -46,7 +49,7 @@ func SetError(prefix string, err error) {
 	defer errorWithPrefix.mtx.Unlock()
 
 	e, ok := errorWithPrefix.prefix[prefix]
-	if ok && e != err {
+	if ok && !errors.Is(e, err) {
 		panic(fmt.Sprintf("prefix collision: %s: %v != %v", prefix, err, e))
 	}
 	errorWithPrefix.err[err] = prefix
@@ -60,23 +63,16 @@ func GetError(prefix string) error {
 	return errorWithPrefix.prefix[prefix]
 }
 
-func getPrefix(err error) string {
-	prefix, ok := errorWithPrefix.err[err]
-	if !ok {
-		return GenericError
-	}
-	return prefix
-}
-
 func GetPrefix(err error) string {
 	errorWithPrefix.mtx.RLock()
 	defer errorWithPrefix.mtx.RUnlock()
 
-	prefix := getPrefix(err)
-	if prefix == GenericError {
-		return getPrefix(errors.Unwrap(err))
+	for e := err; e != nil; e = errors.Unwrap(e) {
+		if prefix, ok := errorWithPrefix.err[e]; ok {
+			return prefix
+		}
 	}
-	return prefix
+	return GenericError
 }
 
 func ConvertError(err error) error {

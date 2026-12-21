@@ -89,3 +89,24 @@ func TestProtocol_ConvertError_GenericError(t *testing.T) {
 	cerr := ConvertError(respError("ERR something"))
 	require.EqualError(t, cerr, "something")
 }
+
+func TestProtocol_ConvertError_RemoteContextErrors(t *testing.T) {
+	t.Run("DeadlineExceeded", func(t *testing.T) {
+		cerr := ConvertError(respError("DEADLINEEXCEEDED context deadline exceeded"))
+		require.ErrorIs(t, cerr, context.DeadlineExceeded)
+	})
+
+	t.Run("Canceled", func(t *testing.T) {
+		cerr := ConvertError(respError("CANCELED context canceled"))
+		require.ErrorIs(t, cerr, context.Canceled)
+	})
+}
+
+func TestProtocol_GetPrefix_WrappedErrors(t *testing.T) {
+	require.Equal(t, "DEADLINEEXCEEDED", GetPrefix(context.DeadlineExceeded))
+
+	wrapped := fmt.Errorf("a: %w", fmt.Errorf("b: %w", context.Canceled))
+	require.Equal(t, "CANCELED", GetPrefix(wrapped))
+
+	require.Equal(t, GenericError, GetPrefix(errors.New("unknown")))
+}
