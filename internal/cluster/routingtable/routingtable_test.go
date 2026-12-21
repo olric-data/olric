@@ -351,10 +351,12 @@ func TestRoutingTable_NodeUpdate(t *testing.T) {
 	}
 	n.Meta = meta
 	event := memberlist.NodeEvent{Event: memberlist.NodeUpdate, Node: n}
-	rt2.Discovery().ClusterEvents <- discovery.ToClusterEvent(event)
+	rt1.Discovery().ClusterEvents <- discovery.ToClusterEvent(event)
 
 	err = testutil.TryWithInterval(10, 100*time.Millisecond, func() error {
-		_, err = rt1.Members().Get(rt2.This().ID)
+		rt1.Members().RLock()
+		_, err := rt1.Members().Get(rt2.This().ID)
+		rt1.Members().RUnlock()
 		if err == nil {
 			// node id is updated.
 			return errors.New("rt2 could not be updated")

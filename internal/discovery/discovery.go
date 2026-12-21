@@ -67,6 +67,7 @@ type Discovery struct {
 	// To manage Join/Leave/Update events
 	clusterEventsMtx sync.RWMutex
 	ClusterEvents    chan *ClusterEvent
+	events           *eventDelegate
 
 	// Try to reconnect dead members
 	eventSubscribers []chan *ClusterEvent
@@ -86,6 +87,7 @@ func New(log *flog.Logger, c *config.Config) *Discovery {
 		member: &member,
 		config: c,
 		log:    log,
+		events: newEventDelegate(),
 		ctx:    ctx,
 		cancel: cancel,
 	}
@@ -165,9 +167,8 @@ func (d *Discovery) Start() error {
 	eventsCh := make(chan memberlist.NodeEvent, eventChanCapacity)
 	d.config.MemberlistConfig.Delegate = dl
 	d.config.MemberlistConfig.Logger = d.config.Logger
-	d.config.MemberlistConfig.Events = &memberlist.ChannelEventDelegate{
-		Ch: eventsCh,
-	}
+	d.events.Ch = eventsCh
+	d.config.MemberlistConfig.Events = d.events
 	list, err := memberlist.Create(d.config.MemberlistConfig)
 	if err != nil {
 		return err
@@ -210,12 +211,7 @@ func (d *Discovery) Rejoin(peers []string) (int, error) {
 
 // GetMembers returns a full list of known alive nodes.
 func (d *Discovery) GetMembers() []Member {
-	var members []Member
-	nodes := d.memberlist.Members()
-	for _, node := range nodes {
-		member, _ := NewMemberFromMetadata(node.Meta)
-		members = append(members, member)
-	}
+	members := d.events.aliveMembers()
 
 	// sort members by birthdate
 	sort.Slice(members, func(i int, j int) bool {
@@ -265,9 +261,10 @@ func (d *Discovery) IsCoordinator() bool {
 	return d.GetCoordinator().ID == d.member.ID
 }
 
-// LocalNode is used to return the local Node
+// LocalNode returns a copy of the local node.
 func (d *Discovery) LocalNode() *memberlist.Node {
-	return d.memberlist.LocalNode()
+	node := *d.memberlist.LocalNode()
+	return &node
 }
 
 // Shutdown will stop any background maintenance of network activity

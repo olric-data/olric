@@ -15,6 +15,7 @@
 package discovery
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -278,4 +279,94 @@ loop:
 
 	require.Contains(t, members, net.JoinHostPort(d2.config.MemberlistConfig.BindAddr, strconv.Itoa(d2.config.MemberlistConfig.BindPort)))
 	require.Contains(t, members, net.JoinHostPort(d3.config.MemberlistConfig.BindAddr, strconv.Itoa(d3.config.MemberlistConfig.BindPort)))
+}
+
+func newTestNode(t *testing.T, name string, birthdate int64) (Member, *memberlist.Node) {
+	m := Member{Name: name, ID: MemberID(name, birthdate), Birthdate: birthdate}
+	meta, err := m.Encode()
+	require.NoError(t, err)
+	return m, &memberlist.Node{Name: name, Meta: meta}
+}
+
+func TestDiscovery_eventDelegate(t *testing.T) {
+	ch := make(chan memberlist.NodeEvent, 4)
+	e := newEventDelegate()
+	e.Ch = ch
+
+	m1, n1 := newTestNode(t, "node-1", 1)
+	m2, n2 := newTestNode(t, "node-2", 2)
+	e.NotifyJoin(n1)
+	e.NotifyJoin(n2)
+	require.ElementsMatch(t, []Member{m1, m2}, e.aliveMembers())
+
+	// The same node with a new birthdate replaces the previous one.
+	updated, n2 := newTestNode(t, "node-2", 3)
+	e.NotifyUpdate(n2)
+	require.ElementsMatch(t, []Member{m1, updated}, e.aliveMembers())
+
+	e.NotifyLeave(n1)
+	require.Equal(t, []Member{updated}, e.aliveMembers())
+
+	for _, expected := range []memberlist.NodeEvent{
+		{Event: memberlist.NodeJoin, Node: &memberlist.Node{Name: "node-1"}},
+		{Event: memberlist.NodeJoin, Node: &memberlist.Node{Name: "node-2"}},
+		{Event: memberlist.NodeUpdate, Node: &memberlist.Node{Name: "node-2"}},
+		{Event: memberlist.NodeLeave, Node: &memberlist.Node{Name: "node-1"}},
+	} {
+		event := <-ch
+		require.Equal(t, expected.Event, event.Event)
+		require.Equal(t, expected.Node.Name, event.Node.Name)
+	}
+}
+
+// memberlist updates a node in place, then notifies the delegate. The race detector catches an unsafe read here.
+func TestDiscovery_eventDelegate_ConcurrentUpdate(t *testing.T) {
+	const updates = 1000
+
+	e := newEventDelegate()
+	e.Ch = make(chan memberlist.NodeEvent, updates+1)
+
+	_, live := newTestNode(t, "node", 0)
+	e.NotifyJoin(live)
+
+	metas := make([][]byte, updates)
+	for i := range metas {
+		_, n := newTestNode(t, "node", int64(i+1))
+		metas[i] = n.Meta
+	}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for _, meta := range metas {
+			live.Meta = meta
+			e.NotifyUpdate(live)
+		}
+	}()
+
+	for running := true; running; {
+		select {
+		case <-done:
+			running = false
+		default:
+		}
+		require.Len(t, e.aliveMembers(), 1)
+	}
+	require.Equal(t, int64(updates), e.aliveMembers()[0].Birthdate)
+}
+
+func TestDiscovery_GetMembers_AfterLeave(t *testing.T) {
+	c := newTestCluster(t)
+	d1 := c.addNewMember(t)
+	d2 := c.addNewMember(t)
+	d3 := c.addNewMember(t)
+	require.Len(t, d1.GetMembers(), 3)
+
+	require.NoError(t, d3.Shutdown())
+	for _, d := range []*Discovery{d1, d2} {
+		require.Eventually(t, func() bool {
+			_, err := d.FindMemberByID(d3.member.ID)
+			return len(d.GetMembers()) == 2 && errors.Is(err, ErrMemberNotFound)
+		}, 5*time.Second, 50*time.Millisecond)
+	}
 }
