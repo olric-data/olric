@@ -18,6 +18,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -45,9 +47,45 @@ func TestProtocol_GetError(t *testing.T) {
 	require.ErrorIs(t, err, errSomethingWentWrong)
 }
 
+// respError mimics an error returned by a RESP server. It implements redis.Error.
+type respError string
+
+func (e respError) Error() string { return string(e) }
+
+func (respError) RedisError() {}
+
 func TestProtocol_ConvertError(t *testing.T) {
 	SetError("WRONG", errSomethingWentWrong)
-	err := fmt.Errorf("WRONG %s", errSomethingWentWrong.Error())
+	err := respError(fmt.Sprintf("WRONG %s", errSomethingWentWrong.Error()))
 	cerr := ConvertError(err)
 	require.ErrorIs(t, cerr, errSomethingWentWrong)
+}
+
+func TestProtocol_ConvertError_PreservesLocalErrors(t *testing.T) {
+	opErr := &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}
+
+	tests := []struct {
+		name   string
+		err    error
+		target error
+	}{
+		{name: "DeadlineExceeded", err: context.DeadlineExceeded, target: context.DeadlineExceeded},
+		{name: "Canceled", err: context.Canceled, target: context.Canceled},
+		{name: "Wrapped DeadlineExceeded", err: fmt.Errorf("op failed: %w", context.DeadlineExceeded), target: context.DeadlineExceeded},
+		{name: "net.OpError", err: opErr, target: syscall.ECONNREFUSED},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cerr := ConvertError(tc.err)
+			require.Equal(t, tc.err, cerr)
+			require.Equal(t, tc.err.Error(), cerr.Error())
+			require.ErrorIs(t, cerr, tc.target)
+		})
+	}
+}
+
+func TestProtocol_ConvertError_GenericError(t *testing.T) {
+	cerr := ConvertError(respError("ERR something"))
+	require.EqualError(t, cerr, "something")
 }
