@@ -29,17 +29,32 @@ import (
 	"golang.org/x/sync/errgroup"
 )
 
+// newTestClusterClient connects a cluster client to db and closes it when the test ends.
+func newTestClusterClient(t *testing.T, db *Olric) *ClusterClient {
+	c, err := NewClusterClient([]string{db.name})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		require.NoError(t, c.Close(context.Background()))
+	})
+	return c
+}
+
+// newTestClusterDMap starts a one-member cluster and returns the "mydmap" DMap through a cluster client.
+func newTestClusterDMap(t *testing.T) DMap {
+	cluster := newTestOlricCluster(t)
+	db := cluster.addMember(t)
+	dm, err := newTestClusterClient(t, db).NewDMap("mydmap")
+	require.NoError(t, err)
+	return dm
+}
+
 func TestClusterClient_Ping(t *testing.T) {
 	cluster := newTestOlricCluster(t)
 	cluster.addMember(t)
 	db := cluster.addMember(t)
 
 	ctx := context.Background()
-	c, err := NewClusterClient([]string{db.name})
-	require.NoError(t, err)
-	defer func() {
-		require.NoError(t, c.Close(ctx))
-	}()
+	c := newTestClusterClient(t, db)
 
 	response, err := c.Ping(ctx, db.rt.This().String(), "")
 	require.NoError(t, err)
@@ -52,11 +67,7 @@ func TestClusterClient_Ping_WithMessage(t *testing.T) {
 	db := cluster.addMember(t)
 
 	ctx := context.Background()
-	c, err := NewClusterClient([]string{db.name})
-	require.NoError(t, err)
-	defer func() {
-		require.NoError(t, c.Close(ctx))
-	}()
+	c := newTestClusterClient(t, db)
 
 	message := "Olric is the best!"
 	result, err := c.Ping(ctx, db.rt.This().String(), message)
@@ -69,11 +80,7 @@ func TestClusterClient_RoutingTable(t *testing.T) {
 	db := cluster.addMember(t)
 
 	ctx := context.Background()
-	c, err := NewClusterClient([]string{db.name})
-	require.NoError(t, err)
-	defer func() {
-		require.NoError(t, c.Close(ctx))
-	}()
+	c := newTestClusterClient(t, db)
 
 	rt, err := c.RoutingTable(ctx)
 	require.NoError(t, err)
@@ -89,11 +96,7 @@ func TestClusterClient_RoutingTable_Cluster(t *testing.T) {
 	db := cluster.addMember(t)
 
 	ctx := context.Background()
-	c, err := NewClusterClient([]string{db.name})
-	require.NoError(t, err)
-	defer func() {
-		require.NoError(t, c.Close(ctx))
-	}()
+	c := newTestClusterClient(t, db)
 
 	rt, err := c.RoutingTable(ctx)
 	require.NoError(t, err)
@@ -102,38 +105,18 @@ func TestClusterClient_RoutingTable_Cluster(t *testing.T) {
 }
 
 func TestClusterClient_Put(t *testing.T) {
-	cluster := newTestOlricCluster(t)
-	db := cluster.addMember(t)
-
+	dm := newTestClusterDMap(t)
 	ctx := context.Background()
-	c, err := NewClusterClient([]string{db.name})
-	require.NoError(t, err)
-	defer func() {
-		require.NoError(t, c.Close(ctx))
-	}()
 
-	dm, err := c.NewDMap("mydmap")
-	require.NoError(t, err)
-
-	err = dm.Put(ctx, "mykey", "myvalue")
+	err := dm.Put(ctx, "mykey", "myvalue")
 	require.NoError(t, err)
 }
 
 func TestClusterClient_Get(t *testing.T) {
-	cluster := newTestOlricCluster(t)
-	db := cluster.addMember(t)
-
+	dm := newTestClusterDMap(t)
 	ctx := context.Background()
-	c, err := NewClusterClient([]string{db.name})
-	require.NoError(t, err)
-	defer func() {
-		require.NoError(t, c.Close(ctx))
-	}()
 
-	dm, err := c.NewDMap("mydmap")
-	require.NoError(t, err)
-
-	err = dm.Put(ctx, "mykey", "myvalue")
+	err := dm.Put(ctx, "mykey", "myvalue")
 	require.NoError(t, err)
 
 	gr, err := dm.Get(ctx, "mykey")
@@ -146,20 +129,10 @@ func TestClusterClient_Get(t *testing.T) {
 }
 
 func TestClusterClient_Delete(t *testing.T) {
-	cluster := newTestOlricCluster(t)
-	db := cluster.addMember(t)
-
+	dm := newTestClusterDMap(t)
 	ctx := context.Background()
-	c, err := NewClusterClient([]string{db.name})
-	require.NoError(t, err)
-	defer func() {
-		require.NoError(t, c.Close(ctx))
-	}()
 
-	dm, err := c.NewDMap("mydmap")
-	require.NoError(t, err)
-
-	err = dm.Put(ctx, "mykey", "myvalue")
+	err := dm.Put(ctx, "mykey", "myvalue")
 	require.NoError(t, err)
 
 	count, err := dm.Delete(ctx, "mykey")
@@ -171,23 +144,12 @@ func TestClusterClient_Delete(t *testing.T) {
 }
 
 func TestClusterClient_Delete_Many_Keys(t *testing.T) {
-	cluster := newTestOlricCluster(t)
-	db := cluster.addMember(t)
-
-	ctx := context.Background()
-	c, err := NewClusterClient([]string{db.name})
-	require.NoError(t, err)
-	defer func() {
-		require.NoError(t, c.Close(ctx))
-	}()
-
-	dm, err := c.NewDMap("mydmap")
-	require.NoError(t, err)
+	dm := newTestClusterDMap(t)
 
 	var keys []string
-	for i := 0; i < 10; i++ {
+	for i := range 10 {
 		key := testutil.ToKey(i)
-		err = dm.Put(context.Background(), key, "myvalue")
+		err := dm.Put(context.Background(), key, "myvalue")
 		require.NoError(t, err)
 		keys = append(keys, key)
 	}
@@ -198,20 +160,10 @@ func TestClusterClient_Delete_Many_Keys(t *testing.T) {
 }
 
 func TestClusterClient_Destroy(t *testing.T) {
-	cluster := newTestOlricCluster(t)
-	db := cluster.addMember(t)
-
+	dm := newTestClusterDMap(t)
 	ctx := context.Background()
-	c, err := NewClusterClient([]string{db.name})
-	require.NoError(t, err)
-	defer func() {
-		require.NoError(t, c.Close(ctx))
-	}()
 
-	dm, err := c.NewDMap("mydmap")
-	require.NoError(t, err)
-
-	err = dm.Put(ctx, "mykey", "myvalue")
+	err := dm.Put(ctx, "mykey", "myvalue")
 	require.NoError(t, err)
 
 	err = dm.Destroy(ctx)
@@ -222,18 +174,8 @@ func TestClusterClient_Destroy(t *testing.T) {
 }
 
 func TestClusterClient_Incr(t *testing.T) {
-	cluster := newTestOlricCluster(t)
-	db := cluster.addMember(t)
-
+	dm := newTestClusterDMap(t)
 	ctx := context.Background()
-	c, err := NewClusterClient([]string{db.name})
-	require.NoError(t, err)
-	defer func() {
-		require.NoError(t, c.Close(ctx))
-	}()
-
-	dm, err := c.NewDMap("mydmap")
-	require.NoError(t, err)
 
 	var errGr errgroup.Group
 	for range 10 {
@@ -251,21 +193,11 @@ func TestClusterClient_Incr(t *testing.T) {
 }
 
 func TestClusterClient_IncrByFloat(t *testing.T) {
-	cluster := newTestOlricCluster(t)
-	db := cluster.addMember(t)
-
+	dm := newTestClusterDMap(t)
 	ctx := context.Background()
-	c, err := NewClusterClient([]string{db.name})
-	require.NoError(t, err)
-	defer func() {
-		require.NoError(t, c.Close(ctx))
-	}()
-
-	dm, err := c.NewDMap("mydmap")
-	require.NoError(t, err)
 
 	var errGr errgroup.Group
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		errGr.Go(func() error {
 			_, err := dm.IncrByFloat(ctx, "mykey", 1.2)
 			return err
@@ -280,24 +212,14 @@ func TestClusterClient_IncrByFloat(t *testing.T) {
 }
 
 func TestClusterClient_Decr(t *testing.T) {
-	cluster := newTestOlricCluster(t)
-	db := cluster.addMember(t)
-
+	dm := newTestClusterDMap(t)
 	ctx := context.Background()
-	c, err := NewClusterClient([]string{db.name})
-	require.NoError(t, err)
-	defer func() {
-		require.NoError(t, c.Close(ctx))
-	}()
 
-	dm, err := c.NewDMap("mydmap")
-	require.NoError(t, err)
-
-	err = dm.Put(ctx, "mykey", 11)
+	err := dm.Put(ctx, "mykey", 11)
 	require.NoError(t, err)
 
 	var errGr errgroup.Group
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		errGr.Go(func() error {
 			_, err := dm.Decr(ctx, "mykey", 1)
 			return err
@@ -312,18 +234,8 @@ func TestClusterClient_Decr(t *testing.T) {
 }
 
 func TestClusterClient_GetPut(t *testing.T) {
-	cluster := newTestOlricCluster(t)
-	db := cluster.addMember(t)
-
+	dm := newTestClusterDMap(t)
 	ctx := context.Background()
-	c, err := NewClusterClient([]string{db.name})
-	require.NoError(t, err)
-	defer func() {
-		require.NoError(t, c.Close(ctx))
-	}()
-
-	dm, err := c.NewDMap("mydmap")
-	require.NoError(t, err)
 
 	gr, err := dm.GetPut(ctx, "mykey", "myvalue")
 	require.NoError(t, err)
@@ -338,20 +250,10 @@ func TestClusterClient_GetPut(t *testing.T) {
 }
 
 func TestClusterClient_Expire(t *testing.T) {
-	cluster := newTestOlricCluster(t)
-	db := cluster.addMember(t)
-
+	dm := newTestClusterDMap(t)
 	ctx := context.Background()
-	c, err := NewClusterClient([]string{db.name})
-	require.NoError(t, err)
-	defer func() {
-		require.NoError(t, c.Close(ctx))
-	}()
 
-	dm, err := c.NewDMap("mydmap")
-	require.NoError(t, err)
-
-	err = dm.Put(ctx, "mykey", "myvalue")
+	err := dm.Put(ctx, "mykey", "myvalue")
 	require.NoError(t, err)
 
 	err = dm.Expire(ctx, "mykey", time.Millisecond)
@@ -364,18 +266,8 @@ func TestClusterClient_Expire(t *testing.T) {
 }
 
 func TestClusterClient_Lock_Unlock(t *testing.T) {
-	cluster := newTestOlricCluster(t)
-	db := cluster.addMember(t)
-
+	dm := newTestClusterDMap(t)
 	ctx := context.Background()
-	c, err := NewClusterClient([]string{db.name})
-	require.NoError(t, err)
-	defer func() {
-		require.NoError(t, c.Close(ctx))
-	}()
-
-	dm, err := c.NewDMap("mydmap")
-	require.NoError(t, err)
 
 	lx, err := dm.Lock(ctx, "lock.foo.key", time.Second)
 	require.NoError(t, err)
@@ -385,18 +277,8 @@ func TestClusterClient_Lock_Unlock(t *testing.T) {
 }
 
 func TestClusterClient_Lock_Lease(t *testing.T) {
-	cluster := newTestOlricCluster(t)
-	db := cluster.addMember(t)
-
+	dm := newTestClusterDMap(t)
 	ctx := context.Background()
-	c, err := NewClusterClient([]string{db.name})
-	require.NoError(t, err)
-	defer func() {
-		require.NoError(t, c.Close(ctx))
-	}()
-
-	dm, err := c.NewDMap("mydmap")
-	require.NoError(t, err)
 
 	lx, err := dm.Lock(ctx, "lock.foo.key", time.Second)
 	require.NoError(t, err)
@@ -411,20 +293,10 @@ func TestClusterClient_Lock_Lease(t *testing.T) {
 }
 
 func TestClusterClient_Lock_ErrLockNotAcquired(t *testing.T) {
-	cluster := newTestOlricCluster(t)
-	db := cluster.addMember(t)
-
+	dm := newTestClusterDMap(t)
 	ctx := context.Background()
-	c, err := NewClusterClient([]string{db.name})
-	require.NoError(t, err)
-	defer func() {
-		require.NoError(t, c.Close(ctx))
-	}()
 
-	dm, err := c.NewDMap("mydmap")
-	require.NoError(t, err)
-
-	_, err = dm.Lock(ctx, "lock.foo.key", time.Second)
+	_, err := dm.Lock(ctx, "lock.foo.key", time.Second)
 	require.NoError(t, err)
 
 	_, err = dm.Lock(ctx, "lock.foo.key", time.Millisecond)
@@ -432,18 +304,8 @@ func TestClusterClient_Lock_ErrLockNotAcquired(t *testing.T) {
 }
 
 func TestClusterClient_LockWithTimeout(t *testing.T) {
-	cluster := newTestOlricCluster(t)
-	db := cluster.addMember(t)
-
+	dm := newTestClusterDMap(t)
 	ctx := context.Background()
-	c, err := NewClusterClient([]string{db.name})
-	require.NoError(t, err)
-	defer func() {
-		require.NoError(t, c.Close(ctx))
-	}()
-
-	dm, err := c.NewDMap("mydmap")
-	require.NoError(t, err)
 
 	lx, err := dm.LockWithTimeout(ctx, "lock.foo.key", time.Hour, time.Second)
 	require.NoError(t, err)
@@ -453,18 +315,8 @@ func TestClusterClient_LockWithTimeout(t *testing.T) {
 }
 
 func TestClusterClient_LockWithTimeout_ErrNoSuchLock(t *testing.T) {
-	cluster := newTestOlricCluster(t)
-	db := cluster.addMember(t)
-
+	dm := newTestClusterDMap(t)
 	ctx := context.Background()
-	c, err := NewClusterClient([]string{db.name})
-	require.NoError(t, err)
-	defer func() {
-		require.NoError(t, c.Close(ctx))
-	}()
-
-	dm, err := c.NewDMap("mydmap")
-	require.NoError(t, err)
 
 	lx, err := dm.LockWithTimeout(ctx, "lock.foo.key", time.Millisecond, time.Second)
 	require.NoError(t, err)
@@ -476,18 +328,8 @@ func TestClusterClient_LockWithTimeout_ErrNoSuchLock(t *testing.T) {
 }
 
 func TestClusterClient_LockWithTimeout_Then_Lease(t *testing.T) {
-	cluster := newTestOlricCluster(t)
-	db := cluster.addMember(t)
-
+	dm := newTestClusterDMap(t)
 	ctx := context.Background()
-	c, err := NewClusterClient([]string{db.name})
-	require.NoError(t, err)
-	defer func() {
-		require.NoError(t, c.Close(ctx))
-	}()
-
-	dm, err := c.NewDMap("mydmap")
-	require.NoError(t, err)
 
 	lx, err := dm.LockWithTimeout(ctx, "lock.foo.key", 50*time.Millisecond, time.Second)
 	require.NoError(t, err)
@@ -503,133 +345,46 @@ func TestClusterClient_LockWithTimeout_Then_Lease(t *testing.T) {
 }
 
 func TestClusterClient_LockWithTimeout_ErrLockNotAcquired(t *testing.T) {
-	cluster := newTestOlricCluster(t)
-	db := cluster.addMember(t)
-
+	dm := newTestClusterDMap(t)
 	ctx := context.Background()
-	c, err := NewClusterClient([]string{db.name})
-	require.NoError(t, err)
-	defer func() {
-		require.NoError(t, c.Close(ctx))
-	}()
 
-	dm, err := c.NewDMap("mydmap")
-	require.NoError(t, err)
-
-	_, err = dm.LockWithTimeout(ctx, "lock.foo.key", time.Hour, time.Second)
+	_, err := dm.LockWithTimeout(ctx, "lock.foo.key", time.Hour, time.Second)
 	require.NoError(t, err)
 
 	_, err = dm.Lock(ctx, "lock.foo.key", time.Millisecond)
 	require.Equal(t, err, ErrLockNotAcquired)
 }
 
-func TestClusterClient_Put_Ex(t *testing.T) {
-	cluster := newTestOlricCluster(t)
-	db := cluster.addMember(t)
+func TestClusterClient_Put_Expiration(t *testing.T) {
+	tests := []struct {
+		name string
+		opt  func() PutOption // called inside the subtest so EXAT and PXAT use the current time
+		wait time.Duration
+	}{
+		{"EX", func() PutOption { return EX(time.Second) }, time.Second},
+		{"PX", func() PutOption { return PX(time.Millisecond) }, time.Millisecond},
+		{"EXAT", func() PutOption { return EXAT(time.Duration(time.Now().Add(time.Second).UnixNano())) }, time.Second},
+		{"PXAT", func() PutOption { return PXAT(time.Duration(time.Now().Add(time.Millisecond).UnixNano())) }, time.Millisecond},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dm := newTestClusterDMap(t)
+			ctx := context.Background()
 
-	ctx := context.Background()
-	c, err := NewClusterClient([]string{db.name})
-	require.NoError(t, err)
-	defer func() {
-		require.NoError(t, c.Close(ctx))
-	}()
+			require.NoError(t, dm.Put(ctx, "mykey", "myvalue", tt.opt()))
+			<-time.After(tt.wait)
 
-	dm, err := c.NewDMap("mydmap")
-	require.NoError(t, err)
-
-	err = dm.Put(ctx, "mykey", "myvalue", EX(time.Second))
-	require.NoError(t, err)
-
-	<-time.After(time.Second)
-
-	_, err = dm.Get(ctx, "mykey")
-	require.ErrorIs(t, err, ErrKeyNotFound)
-}
-
-func TestClusterClient_Put_PX(t *testing.T) {
-	cluster := newTestOlricCluster(t)
-	db := cluster.addMember(t)
-
-	ctx := context.Background()
-	c, err := NewClusterClient([]string{db.name})
-	require.NoError(t, err)
-	defer func() {
-		require.NoError(t, c.Close(ctx))
-	}()
-
-	dm, err := c.NewDMap("mydmap")
-	require.NoError(t, err)
-
-	err = dm.Put(ctx, "mykey", "myvalue", PX(time.Millisecond))
-	require.NoError(t, err)
-
-	<-time.After(time.Millisecond)
-
-	_, err = dm.Get(ctx, "mykey")
-	require.ErrorIs(t, err, ErrKeyNotFound)
-}
-
-func TestClusterClient_Put_EXAT(t *testing.T) {
-	cluster := newTestOlricCluster(t)
-	db := cluster.addMember(t)
-
-	ctx := context.Background()
-	c, err := NewClusterClient([]string{db.name})
-	require.NoError(t, err)
-	defer func() {
-		require.NoError(t, c.Close(ctx))
-	}()
-
-	dm, err := c.NewDMap("mydmap")
-	require.NoError(t, err)
-
-	err = dm.Put(ctx, "mykey", "myvalue", EXAT(time.Duration(time.Now().Add(time.Second).UnixNano())))
-	require.NoError(t, err)
-
-	<-time.After(time.Second)
-
-	_, err = dm.Get(ctx, "mykey")
-	require.ErrorIs(t, err, ErrKeyNotFound)
-}
-
-func TestClusterClient_Put_PXAT(t *testing.T) {
-	cluster := newTestOlricCluster(t)
-	db := cluster.addMember(t)
-
-	ctx := context.Background()
-	c, err := NewClusterClient([]string{db.name})
-	require.NoError(t, err)
-	defer func() {
-		require.NoError(t, c.Close(ctx))
-	}()
-
-	dm, err := c.NewDMap("mydmap")
-	require.NoError(t, err)
-
-	err = dm.Put(ctx, "mykey", "myvalue", PXAT(time.Duration(time.Now().Add(time.Millisecond).UnixNano())))
-	require.NoError(t, err)
-
-	<-time.After(time.Millisecond)
-
-	_, err = dm.Get(ctx, "mykey")
-	require.ErrorIs(t, err, ErrKeyNotFound)
+			_, err := dm.Get(ctx, "mykey")
+			require.ErrorIs(t, err, ErrKeyNotFound)
+		})
+	}
 }
 
 func TestClusterClient_Put_NX(t *testing.T) {
-	cluster := newTestOlricCluster(t)
-	db := cluster.addMember(t)
-
+	dm := newTestClusterDMap(t)
 	ctx := context.Background()
-	c, err := NewClusterClient([]string{db.name})
-	require.NoError(t, err)
-	defer func() {
-		require.NoError(t, c.Close(ctx))
-	}()
 
-	dm, err := c.NewDMap("mydmap")
-	require.NoError(t, err)
-
-	err = dm.Put(ctx, "mykey", "myvalue")
+	err := dm.Put(ctx, "mykey", "myvalue")
 	require.NoError(t, err)
 
 	err = dm.Put(ctx, "mykey", "myvalue-2", NX())
@@ -644,20 +399,10 @@ func TestClusterClient_Put_NX(t *testing.T) {
 }
 
 func TestClusterClient_Put_XX(t *testing.T) {
-	cluster := newTestOlricCluster(t)
-	db := cluster.addMember(t)
-
+	dm := newTestClusterDMap(t)
 	ctx := context.Background()
-	c, err := NewClusterClient([]string{db.name})
-	require.NoError(t, err)
-	defer func() {
-		require.NoError(t, c.Close(ctx))
-	}()
 
-	dm, err := c.NewDMap("mydmap")
-	require.NoError(t, err)
-
-	err = dm.Put(ctx, "mykey", "myvalue-2", XX())
+	err := dm.Put(ctx, "mykey", "myvalue-2", XX())
 	require.ErrorIs(t, err, ErrKeyNotFound)
 }
 
@@ -666,11 +411,7 @@ func TestClusterClient_Stats(t *testing.T) {
 	db := cluster.addMember(t)
 
 	ctx := context.Background()
-	c, err := NewClusterClient([]string{db.name})
-	require.NoError(t, err)
-	defer func() {
-		require.NoError(t, c.Close(ctx))
-	}()
+	c := newTestClusterClient(t, db)
 
 	var empty stats.Stats
 	s, err := c.Stats(ctx, db.rt.This().String())
@@ -687,11 +428,7 @@ func TestClusterClient_Stats_Cluster(t *testing.T) {
 	<-time.After(250 * time.Millisecond)
 
 	ctx := context.Background()
-	c, err := NewClusterClient([]string{db.name})
-	require.NoError(t, err)
-	defer func() {
-		require.NoError(t, c.Close(ctx))
-	}()
+	c := newTestClusterClient(t, db)
 
 	var empty stats.Stats
 	s, err := c.Stats(ctx, db2.rt.This().String())
@@ -706,11 +443,7 @@ func TestClusterClient_Stats_CollectRuntime(t *testing.T) {
 	db := cluster.addMember(t)
 
 	ctx := context.Background()
-	c, err := NewClusterClient([]string{db.name})
-	require.NoError(t, err)
-	defer func() {
-		require.NoError(t, c.Close(ctx))
-	}()
+	c := newTestClusterClient(t, db)
 
 	var empty stats.Stats
 	s, err := c.Stats(ctx, db.rt.This().String(), CollectRuntime())
@@ -743,11 +476,7 @@ func TestClusterClient_Members(t *testing.T) {
 	db := cluster.addMember(t)
 
 	ctx := context.Background()
-	c, err := NewClusterClient([]string{db.name})
-	require.NoError(t, err)
-	defer func() {
-		require.NoError(t, c.Close(ctx))
-	}()
+	c := newTestClusterClient(t, db)
 
 	members, err := c.Members(ctx)
 	require.NoError(t, err)
@@ -785,7 +514,7 @@ func TestClusterClient_smartPick(t *testing.T) {
 	}()
 
 	clients := make(map[string]struct{})
-	for i := 0; i < 1000; i++ {
+	for i := range 1000 {
 		rc, err := c.smartPick("mydmap", testutil.ToKey(i))
 		require.NoError(t, err)
 		clients[rc.String()] = struct{}{}
