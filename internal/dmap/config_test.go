@@ -46,6 +46,7 @@ func TestDMap_Config(t *testing.T) {
 			Config: map[string]interface{}{
 				"maxIdleTableTimeout": 15 * time.Minute,
 				"tableSize":           uint64(1048576),
+				"purgeStaleEntries":   false,
 			},
 		},
 	}}

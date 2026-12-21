@@ -651,6 +651,63 @@ func TestRamBlock_Put_ErrEntryTooLarge(t *testing.T) {
 	require.ErrorIs(t, err, storage.ErrEntryTooLarge)
 }
 
+// TestRamBlock_Put_TableSizeBoundary verifies the boundary around tableSize:
+// an entry whose total footprint (key + value + metadata) is exactly tableSize
+// never fits into any table, so it has to be rejected. Before the explicit
+// check in RamBlock.Put, this case made putWithRetry create new tables forever.
+func TestRamBlock_Put_TableSizeBoundary(t *testing.T) {
+	const tableSize = 1024
+
+	key := bkey(1)
+	tests := []struct {
+		name     string
+		valueLen int
+		wantSize uint64
+		wantErr  error
+	}{
+		{
+			name:     "one byte less than tableSize fits",
+			valueLen: tableSize - len(key) - table.MetadataLength - 1,
+			wantSize: tableSize - 1,
+		},
+		{
+			name:     "exactly tableSize is rejected",
+			valueLen: tableSize - len(key) - table.MetadataLength,
+			wantSize: tableSize,
+			wantErr:  storage.ErrEntryTooLarge,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := DefaultConfig()
+			c.Add("tableSize", uint64(tableSize))
+			s := testRamBlock(t, c)
+
+			e := entry.New()
+			e.SetKey(key)
+			e.SetValue(make([]byte, tt.valueLen))
+			e.SetTTL(1)
+			e.SetTimestamp(time.Now().UnixNano())
+
+			require.Equal(t, tt.wantSize, requiredSizeForAnEntry(e))
+
+			hkey := xxhash.Sum64([]byte(key))
+			err := s.Put(hkey, e)
+			if tt.wantErr != nil {
+				require.ErrorIs(t, err, tt.wantErr)
+				return
+			}
+
+			require.NoError(t, err)
+			res, err := s.Get(hkey)
+			require.NoError(t, err)
+			require.Equal(t, key, res.Key())
+			require.Equal(t, e.Value(), res.Value())
+		})
+	}
+}
+
 func TestPrepareTableSize_NegativeValues(t *testing.T) {
 	negativeTests := []struct {
 		name string
@@ -728,6 +785,138 @@ func TestRamBlock_PutRaw_ErrEntryTooLarge(t *testing.T) {
 	hkey := xxhash.Sum64([]byte("key"))
 	err := s.PutRaw(hkey, value)
 	require.ErrorIs(t, err, storage.ErrEntryTooLarge)
+}
+
+// TestRamBlock_PutRaw_TableSizeBoundary verifies the same boundary for raw
+// values. Callers (dmap) pass an encoded entry to PutRaw, so its length must
+// be strictly less than tableSize to be stored.
+func TestRamBlock_PutRaw_TableSizeBoundary(t *testing.T) {
+	const tableSize = 1024
+
+	key := bkey(1)
+	tests := []struct {
+		name     string
+		valueLen int
+		wantSize uint64
+		wantErr  error
+	}{
+		{
+			name:     "one byte less than tableSize fits",
+			valueLen: tableSize - len(key) - table.MetadataLength - 1,
+			wantSize: tableSize - 1,
+		},
+		{
+			name:     "exactly tableSize is rejected",
+			valueLen: tableSize - len(key) - table.MetadataLength,
+			wantSize: tableSize,
+			wantErr:  storage.ErrEntryTooLarge,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := DefaultConfig()
+			c.Add("tableSize", uint64(tableSize))
+			s := testRamBlock(t, c)
+
+			e := entry.New()
+			e.SetKey(key)
+			e.SetValue(make([]byte, tt.valueLen))
+			e.SetTTL(1)
+			e.SetTimestamp(time.Now().UnixNano())
+
+			// PutRaw stores the entry as encoded by the callers.
+			raw := e.Encode()
+			require.Equal(t, tt.wantSize, uint64(len(raw)))
+
+			hkey := xxhash.Sum64([]byte(key))
+			err := s.PutRaw(hkey, raw)
+			if tt.wantErr != nil {
+				require.ErrorIs(t, err, tt.wantErr)
+				return
+			}
+
+			require.NoError(t, err)
+			res, err := s.GetRaw(hkey)
+			require.NoError(t, err)
+			require.Equal(t, raw, res)
+		})
+	}
+}
+
+// TestRamBlock_PutRaw_OverwriteSameSizeKeepsTableStable verifies the fast path
+// end to end: repeatedly overwriting a key with an entry of the same size must
+// reuse its slot instead of appending a new copy and forcing new tables.
+func TestRamBlock_PutRaw_OverwriteSameSizeKeepsTableStable(t *testing.T) {
+	const tableSize = 1024
+
+	c := DefaultConfig()
+	c.Add("tableSize", uint64(tableSize))
+	s := testRamBlock(t, c)
+
+	e := entry.New()
+	e.SetKey(bkey(1))
+	e.SetValue(bval(1))
+	raw := e.Encode()
+	hkey := xxhash.Sum64([]byte(e.Key()))
+
+	require.NoError(t, s.PutRaw(hkey, raw))
+	want := s.Stats()
+
+	for i := 0; i < 100; i++ {
+		require.NoError(t, s.PutRaw(hkey, raw))
+	}
+
+	got := s.Stats()
+	require.Equal(t, want.Inuse, got.Inuse)
+	require.Equal(t, 0, got.Garbage)
+	require.Equal(t, 1, got.Length)
+	require.Equal(t, 1, got.NumTables)
+
+	stored, err := s.GetRaw(hkey)
+	require.NoError(t, err)
+	require.Equal(t, raw, stored)
+}
+
+// TestRamBlock_PutRaw_OverwriteDifferentSizeAccountsGarbage verifies the slow
+// path end to end: the old copy must be removed from the index and charged to
+// Garbage, while Inuse only counts the new entry.
+func TestRamBlock_PutRaw_OverwriteDifferentSizeAccountsGarbage(t *testing.T) {
+	c := DefaultConfig()
+	c.Add("tableSize", uint64(4096))
+	s := testRamBlock(t, c)
+
+	key := bkey(1)
+	hkey := xxhash.Sum64([]byte(key))
+
+	e1 := entry.New()
+	e1.SetKey(key)
+	e1.SetValue([]byte("v1"))
+	raw1 := e1.Encode()
+
+	e2 := entry.New()
+	e2.SetKey(key)
+	e2.SetValue(bytes.Repeat([]byte("v"), 100))
+	raw2 := e2.Encode()
+
+	require.NoError(t, s.PutRaw(hkey, raw1))
+	require.NoError(t, s.PutRaw(hkey, raw2))
+
+	stats := s.Stats()
+	require.Equal(t, len(raw2), stats.Inuse)
+	require.Equal(t, len(raw1), stats.Garbage)
+	require.Equal(t, 1, stats.Length)
+	require.Equal(t, 1, stats.NumTables)
+
+	stored, err := s.GetRaw(hkey)
+	require.NoError(t, err)
+	require.Equal(t, raw2, stored)
+
+	require.NoError(t, s.Delete(hkey))
+	stats = s.Stats()
+	require.Equal(t, 0, stats.Inuse)
+	require.Equal(t, len(raw1)+len(raw2), stats.Garbage)
+	require.Equal(t, 0, stats.Length)
 }
 
 func TestRamBlock_GetRaw_KeyNotFound(t *testing.T) {

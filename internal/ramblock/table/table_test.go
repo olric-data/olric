@@ -97,6 +97,110 @@ func TestTable_PutRaw(t *testing.T) {
 	require.Equal(t, e, value)
 }
 
+// TestTable_PutRaw_OverwriteSameSize covers the in-place fast path: an entry
+// with the same encoded size must reuse its slot, so no garbage is produced,
+// Inuse stays flat and offsetIndex keeps a single offset for the key.
+func TestTable_PutRaw_OverwriteSameSize(t *testing.T) {
+	tb := New(1024)
+
+	e1 := entry.New()
+	e1.SetKey("mykey")
+	e1.SetValue([]byte("value-1"))
+	raw1 := e1.Encode()
+
+	e2 := entry.New()
+	e2.SetKey("mykey")
+	e2.SetValue([]byte("value-2"))
+	e2.SetTTL(4242)
+	raw2 := e2.Encode()
+	require.Equal(t, len(raw1), len(raw2), "test entries must have the same encoded size")
+
+	require.NoError(t, tb.PutRaw(hkey, raw1))
+	before := tb.Stats()
+
+	require.NoError(t, tb.PutRaw(hkey, raw2))
+	after := tb.Stats()
+
+	// In-place rewrite: no new offset, no garbage.
+	require.Equal(t, before.Inuse, after.Inuse)
+	require.Equal(t, uint64(0), after.Garbage)
+	require.Equal(t, 1, after.Length)
+
+	// The whole entry, not only the value, must be replaced.
+	stored, err := tb.GetRaw(hkey)
+	require.NoError(t, err)
+	require.Equal(t, raw2, stored)
+
+	got, err := tb.Get(hkey)
+	require.NoError(t, err)
+	require.Equal(t, "value-2", string(got.Value()))
+
+	ttl, err := tb.GetTTL(hkey)
+	require.NoError(t, err)
+	require.Equal(t, int64(4242), ttl)
+
+	// The previous offset must not survive in offsetIndex, otherwise Scan
+	// returns the same key twice.
+	require.Equal(t, 1, scanCount(t, tb))
+
+	require.NoError(t, tb.Delete(hkey))
+	require.Equal(t, 0, scanCount(t, tb))
+	require.Equal(t, uint64(0), tb.Stats().Inuse)
+}
+
+// TestTable_PutRaw_OverwriteDifferentSize covers the slow path: the previous
+// entry must be removed from offsetIndex and charged to Garbage before the new
+// payload is appended.
+func TestTable_PutRaw_OverwriteDifferentSize(t *testing.T) {
+	tb := New(1024)
+
+	e1 := entry.New()
+	e1.SetKey("mykey")
+	e1.SetValue([]byte("a-longer-value"))
+	raw1 := e1.Encode()
+
+	e2 := entry.New()
+	e2.SetKey("mykey")
+	e2.SetValue([]byte("v"))
+	e2.SetTTL(4242)
+	raw2 := e2.Encode()
+	require.NotEqual(t, len(raw1), len(raw2), "test entries must have different encoded sizes")
+
+	require.NoError(t, tb.PutRaw(hkey, raw1))
+	require.NoError(t, tb.PutRaw(hkey, raw2))
+
+	stats := tb.Stats()
+	require.Equal(t, uint64(len(raw2)), stats.Inuse)
+	require.Equal(t, uint64(len(raw1)), stats.Garbage)
+	require.Equal(t, 1, stats.Length)
+
+	stored, err := tb.GetRaw(hkey)
+	require.NoError(t, err)
+	require.Equal(t, raw2, stored)
+
+	require.Equal(t, 1, scanCount(t, tb))
+
+	require.NoError(t, tb.Delete(hkey))
+	require.Equal(t, 0, scanCount(t, tb))
+
+	stats = tb.Stats()
+	require.Equal(t, uint64(0), stats.Inuse)
+	require.Equal(t, uint64(len(raw1)+len(raw2)), stats.Garbage)
+	require.Equal(t, 0, stats.Length)
+}
+
+func scanCount(t *testing.T, tb *Table) int {
+	t.Helper()
+
+	var count int
+	_, err := tb.Scan(0, 100, func(e storage.Entry) bool {
+		count++
+		return true
+	})
+	require.NoError(t, err)
+	return count
+}
+
 func TestTable_GetRaw(t *testing.T) {
 	tb, e := setupTable()
 

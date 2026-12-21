@@ -25,8 +25,34 @@ import (
 	"golang.org/x/sync/semaphore"
 )
 
+const (
+	// maxCompactionIterations caps the number of Compaction calls made for a
+	// single fragment during one callCompactionOnFragment invocation. A healthy
+	// fragment converges in a few rounds; the cap only keeps a pathological
+	// fragment from blocking triggerCompaction indefinitely.
+	maxCompactionIterations = 100_000
+
+	// maxNoProgressIterations is the number of consecutive Compaction calls that
+	// may leave Allocated, Inuse, Garbage and NumTables unchanged before the
+	// fragment is treated as stuck. Three rounds are enough in practice: a
+	// successful eviction changes at least one of them.
+	maxNoProgressIterations = 3
+)
+
 func (s *Service) callCompactionOnFragment(f *fragment) bool {
-	for {
+	var (
+		prevAllocated, prevInuse, prevGarbage int
+		prevTables                            int
+		noProgress                            int
+	)
+
+	for i := 0; ; i++ {
+		// Give up if the fragment never converges.
+		if i >= maxCompactionIterations {
+			s.log.V(2).Printf("[WARN] compaction did not converge after %d iterations, skipping fragment", i)
+			return true
+		}
+
 		f.Lock()
 		done, err := f.Compaction()
 		if err != nil {
@@ -39,6 +65,25 @@ func (s *Service) callCompactionOnFragment(f *fragment) bool {
 		if done {
 			return true
 		}
+
+		stats := f.Stats()
+		if stats.Allocated == prevAllocated &&
+			stats.Inuse == prevInuse &&
+			stats.Garbage == prevGarbage &&
+			stats.NumTables == prevTables {
+			noProgress++
+			// Give up if Compaction keeps reporting work but no counter changes.
+			if noProgress >= maxNoProgressIterations {
+				s.log.V(2).Printf(
+					"[WARN] compaction made no progress (tables=%d inuse=%d garbage=%d), skipping fragment",
+					stats.NumTables, stats.Inuse, stats.Garbage)
+				return true
+			}
+		} else {
+			noProgress = 0
+		}
+		prevAllocated, prevInuse, prevGarbage, prevTables =
+			stats.Allocated, stats.Inuse, stats.Garbage, stats.NumTables
 
 		select {
 		case <-s.ctx.Done():
