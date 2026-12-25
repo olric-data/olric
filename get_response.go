@@ -189,10 +189,16 @@ func (g *GetResponse) Byte() ([]byte, error) {
 }
 
 func (g *GetResponse) TTL() int64 {
+	if g.entry == nil {
+		return 0
+	}
 	return g.entry.TTL()
 }
 
 func (g *GetResponse) Timestamp() int64 {
+	if g.entry == nil {
+		return 0
+	}
 	return g.entry.Timestamp()
 }
 
