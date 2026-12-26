@@ -188,11 +188,21 @@ func (g *GetResponse) Byte() ([]byte, error) {
 	return *v, nil
 }
 
+// TTL returns the TTL of the entry in nanoseconds. It returns 0 if the entry
+// is nil (key not found).
 func (g *GetResponse) TTL() int64 {
+	if g.entry == nil {
+		return 0
+	}
 	return g.entry.TTL()
 }
 
+// Timestamp returns the timestamp of the entry. It returns 0 if the entry is
+// nil (key not found).
 func (g *GetResponse) Timestamp() int64 {
+	if g.entry == nil {
+		return 0
+	}
 	return g.entry.Timestamp()
 }
 

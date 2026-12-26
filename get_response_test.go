@@ -381,3 +381,13 @@ func (mt *myType) MarshalBinary() ([]byte, error) {
 func (mt *myType) UnmarshalBinary(data []byte) error {
 	return json.Unmarshal(data, &mt)
 }
+
+func TestGetResponse_NilEntryTTLAndTimestamp(t *testing.T) {
+	g := &GetResponse{}
+	if ttl := g.TTL(); ttl != 0 {
+		t.Fatalf("expected TTL 0 for nil entry, got %d", ttl)
+	}
+	if ts := g.Timestamp(); ts != 0 {
+		t.Fatalf("expected Timestamp 0 for nil entry, got %d", ts)
+	}
+}
