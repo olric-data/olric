@@ -318,6 +318,18 @@ func (dm *DMap) putOnCluster(e *env) error {
 	}
 
 	nt := dm.prepareEntry(e)
+	if e.putConfig.OnlyUpdateTTL {
+		// Expire carries no value. Replicate the stored value with the new TTL,
+		// because the backups store the whole entry.
+		current, err := e.fragment.storage.Get(e.hkey)
+		if errors.Is(err, storage.ErrKeyNotFound) {
+			return ErrKeyNotFound
+		}
+		if err != nil {
+			return err
+		}
+		nt.SetValue(current.Value())
+	}
 	if dm.s.config.ReplicaCount > config.MinimumReplicaCount {
 		switch dm.s.config.ReplicationMode {
 		case config.AsyncReplicationMode:
@@ -337,6 +349,11 @@ func (dm *DMap) putOnCluster(e *env) error {
 }
 
 func (dm *DMap) writePutCommand(e *env) (*redis.StatusCmd, error) {
+	if e.putConfig.OnlyUpdateTTL {
+		// Expire must not be sent as a Put, which would replace the value.
+		return protocol.NewPExpire(e.dmap, e.key, e.timeout).Command(dm.s.ctx), nil
+	}
+
 	cmd := protocol.NewPut(e.dmap, e.key, e.value)
 	switch {
 	case e.putConfig.HasEX:
